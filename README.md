@@ -11,7 +11,7 @@
 ![SDL](https://img.shields.io/badge/SDL-3-292D36?style=for-the-badge)
 ![Lua](https://img.shields.io/badge/Lua-5.4-292D36?style=for-the-badge&logo=lua)
 
-[Vision](#vision) · [Features](#planned-features) · [Architecture](#architecture) · [Roadmap](#roadmap)
+[Vision](#vision) · [Features](#planned-features) · [Architecture](#architecture) · [Multiplayer](#multiplayer-and-self-hosting) · [Roadmap](#roadmap)
 
 </div>
 
@@ -23,6 +23,8 @@
 
 FirstFrame Engine is a specialized traditional 2D fighting game engine designed from scratch around frame accuracy, deterministic combat and creative freedom. From grounded footsies to fast-paced air combat, FirstFrame aims to provide the tools to build complete fighting games without relying on a general-purpose engine.
 
+The goal is simple: make traditional fighting game development accessible to everyone, from first-time creators to experienced developers. Standard gameplay mechanics should require no programming, with optional Lua scripting for advanced customization.
+
 > [!NOTE]
 > FirstFrame is in early development. All features and technology choices below describe the proposed direction, not currently available functionality.
 
@@ -32,21 +34,22 @@ FirstFrame Engine is a specialized traditional 2D fighting game engine designed 
 | :--- | :--- |
 | **⚔️ Combat systems** <br> Attacks, throws, blocking, parries, cancels, combos and custom resources. | **⏱️ Frame accuracy** <br> Deterministic 60 Hz simulation, hitstop, frame data and collision boxes. |
 | **🎮 Input system** <br> Motion commands, charge inputs and configurable buffering. | **🎨 Visual development** <br> Character, animation, collision, stage and HUD editors. |
-| **🌐 Rollback multiplayer** <br> State snapshots, synchronization and low-latency online play. | **🧩 Extensibility** <br> Lua scripting, JSON-driven characters and configurable game rules. |
+| **🌐 Rollback multiplayer** <br> Rollback networking, matchmaking, private lobbies and optional dedicated servers. | **🧩 Extensibility** <br> Lua scripting, JSON-driven characters and configurable game rules. |
 | **🏆 Game modes** <br> Local versus, training, arcade, AI and replays. | **📦 Distribution** <br> Standalone game exports for Windows and Linux. |
 
 ## Architecture
 
-| Product | Responsibility |
+| Component | Responsibility |
 | :--- | :--- |
-| **FirstFrame Engine** | Deterministic gameplay simulation and reusable combat systems. |
+| **FirstFrame Engine** | Deterministic gameplay simulation, reusable combat systems and standalone game runtime. |
 | **FirstFrame Studio** | Visual development environment for creating complete fighting games. |
-| **FirstFrame Runtime** | Lightweight standalone executable for exported games. |
+| **FirstFrame Server** | Optional headless dedicated server for matchmaking and hosting matches. |
 
 ```mermaid
 flowchart TD
     A[FirstFrame Studio] --> C[FirstFrame Engine]
-    B[FirstFrame Runtime] --> C
+    B[Exported Game] --> C
+    S[FirstFrame Server] --> D
     C --> D[Deterministic Simulation]
     C --> E[Presentation and Platform]
     D --> F[Combat / Input / Collision]
@@ -54,7 +57,28 @@ flowchart TD
     E --> H[Rendering / Audio / Assets]
 ```
 
-Gameplay state will be serializable and independent of presentation.
+Gameplay state will be serializable and independent of presentation. All components will live in the same repository; exported games and dedicated servers will not require the editor.
+
+## Multiplayer and self-hosting
+
+FirstFrame aims to make online play easy to implement and easy to host. Developers will be able to export an optional dedicated server alongside their game and run it on Windows or Linux, including Ubuntu servers and VPS instances.
+
+- Automatic matchmaking and public or private lobbies.
+- Direct IP connections and basic player identification.
+- Dedicated match hosting with rollback networking and shared deterministic simulation.
+- Headless operation, simple configuration and console administration.
+- No mandatory accounts, external services, subscriptions or database installation for basic multiplayer.
+
+The intended workflow is to export the server, copy it to a host and launch it. Players connect through the game's multiplayer menu. Offline and local play will not require a server.
+
+## Accessibility
+
+- Visual sprite importing, animation timelines, hitbox editing and frame data tools.
+- Configurable combat and game rules without writing code for standard mechanics.
+- Optional Lua scripting for advanced customization.
+- Simple game testing and standalone client/server exports.
+- Keyboard, controller and arcade stick support.
+- Lightweight operation on older hardware where practical.
 
 ## Technology stack
 
@@ -86,12 +110,13 @@ Gameplay state will be serializable and independent of presentation.
 | 07 | Character creation suite | ⬜ Planned |
 | 08 | Game creation suite | ⬜ Planned |
 | 09 | Game modes, AI and replays | ⬜ Planned |
-| 10 | Rollback multiplayer | ⬜ Planned |
+| 10 | Rollback multiplayer, matchmaking and dedicated servers | ⬜ Planned |
 | 11 | Distribution and documentation | ⬜ Planned |
 
 ## Development principles
 
-- Frame accuracy and determinism first.
+- Frame accuracy, determinism and accessibility first.
+- Keep the engine focused: simple tools, minimal infrastructure and no unnecessary services.
 - Separate simulation, rendering and editor functionality.
 - Prefer configurable systems over hardcoded mechanics.
 - Validate changes with automated tests.
