@@ -1,0 +1,73 @@
+cmake_minimum_required(VERSION 3.25)
+project(FirstFrame LANGUAGES CXX)
+
+option(FIRSTFRAME_BUILD_DESKTOP "Build FirstFrame Studio and Runtime" ON)
+include(CTest)
+include(FetchContent)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+file(STRINGS VERSION FIRSTFRAME_VERSION LIMIT_COUNT 1)
+
+function(firstframe_dependency name repository revision)
+    FetchContent_Declare(${name} GIT_REPOSITORY "https://github.com/${repository}.git"
+        GIT_TAG "${revision}")
+endfunction()
+
+firstframe_dependency(nlohmann_json nlohmann/json 55f93686c01528224f448c19128836e7df245f72)
+FetchContent_MakeAvailable(nlohmann_json)
+
+add_library(firstframe_core STATIC engine/core/version.cpp)
+target_include_directories(firstframe_core PUBLIC engine)
+target_compile_definitions(firstframe_core PRIVATE FIRSTFRAME_VERSION="${FIRSTFRAME_VERSION}")
+
+add_library(firstframe_project STATIC shared/project/project.cpp)
+target_include_directories(firstframe_project PUBLIC shared)
+target_link_libraries(firstframe_project PRIVATE nlohmann_json::nlohmann_json)
+
+if(FIRSTFRAME_BUILD_DESKTOP)
+    set(SDL_SHARED OFF)
+    set(SDL_STATIC ON)
+    set(SDL_TEST_LIBRARY OFF)
+    set(SDL_INSTALL OFF)
+    firstframe_dependency(SDL3 libsdl-org/SDL f00dc919ca35b9756316e86c4777392de442f9b2)
+    firstframe_dependency(imgui ocornut/imgui b61e56346a92cfcaf1f43a545ca37b0b32239654)
+    FetchContent_MakeAvailable(SDL3 imgui)
+
+    add_library(firstframe_desktop STATIC engine/platform/desktop.cpp)
+    target_link_libraries(firstframe_desktop PUBLIC firstframe_core SDL3::SDL3)
+
+    add_library(firstframe_imgui STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
+    target_include_directories(firstframe_imgui PUBLIC ${imgui_SOURCE_DIR})
+    target_link_libraries(firstframe_imgui PUBLIC SDL3::SDL3)
+
+    add_executable(FirstFrameStudio studio/application/main.cpp)
+    target_link_libraries(FirstFrameStudio PRIVATE firstframe_desktop firstframe_imgui firstframe_project)
+    add_executable(FirstFrameRuntime runtime/main.cpp)
+    target_link_libraries(FirstFrameRuntime PRIVATE firstframe_desktop)
+
+    if(BUILD_TESTING)
+        add_test(NAME studio_launch COMMAND FirstFrameStudio --smoke-test)
+        add_test(NAME runtime_launch COMMAND FirstFrameRuntime --smoke-test)
+    endif()
+endif()
+
+if(BUILD_TESTING)
+    firstframe_dependency(Catch2 catchorg/Catch2 6ee0826dcae55ed1e06b2c5701981221e979e1e6)
+    FetchContent_MakeAvailable(Catch2)
+    add_executable(firstframe_tests tests/project_tests.cpp)
+    target_link_libraries(firstframe_tests PRIVATE firstframe_project firstframe_core Catch2::Catch2WithMain)
+    target_compile_definitions(firstframe_tests PRIVATE FIRSTFRAME_EXPECTED_VERSION="${FIRSTFRAME_VERSION}")
+    include(${catch2_SOURCE_DIR}/extras/Catch.cmake)
+    catch_discover_tests(firstframe_tests)
+endif()

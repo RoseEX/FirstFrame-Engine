@@ -26,7 +26,7 @@ FirstFrame Engine is a specialized traditional 2D fighting game engine designed 
 The goal is simple: make traditional fighting game development accessible to everyone, from first-time creators to experienced developers. Standard gameplay mechanics should require no programming, with optional Lua scripting for advanced customization.
 
 > [!NOTE]
-> FirstFrame is in early development. All features and technology choices below describe the proposed direction, not currently available functionality.
+> FirstFrame is in early development. The foundation includes Studio project creation, editing and saving, a standalone Runtime window, and automated tests. The gameplay and multiplayer features below are planned.
 
 ## Planned features
 
@@ -96,22 +96,18 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 
 ## Roadmap
 
-![Progress](https://img.shields.io/badge/PHASES_COMPLETED-0%2F12-ED4545?style=flat-square)
-
 | Phase | Milestone | Status |
-| :---: | :--- | :---: |
-| 00 | Project foundation | ⬜ Planned |
-| 01 | Deterministic simulation core | ⬜ Planned |
-| 02 | First playable prototype | ⬜ Planned |
-| 03 | Combat foundation | ⬜ Planned |
-| 04 | Advanced combat and input commands | ⬜ Planned |
-| 05 | Data-driven characters | ⬜ Planned |
-| 06 | Editor foundation | ⬜ Planned |
-| 07 | Character creation suite | ⬜ Planned |
-| 08 | Game creation suite | ⬜ Planned |
-| 09 | Game modes, AI and replays | ⬜ Planned |
-| 10 | Rollback multiplayer, matchmaking and dedicated servers | ⬜ Planned |
-| 11 | Distribution and documentation | ⬜ Planned |
+| :---: | :--- | :--- |
+| 00 | Engine and Studio foundation | Implemented on `dev` |
+| 01 | Deterministic simulation and character tools | Planned |
+| 02 | Playable combat and game creation | Planned |
+| 0.1.0 | Christmas stabilization and release review | Planned |
+| 03–05 | Expanded combat, input commands, combos and Lua | Planned |
+| 06–07 | Studio refinement and advanced character tools | Planned |
+| 08A–08C | Game creation suite, cinematic runtime and Cutscene Editor | Planned |
+| 09 | Game modes, AI and replays | Planned |
+| 10A–10I | Dedicated servers, rollback, online services and administration | Planned |
+| 11 | Distribution and export tools | Planned |
 
 ## Development principles
 
@@ -124,7 +120,7 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 
 ## Getting started
 
-Build instructions and sample projects will be provided once the project foundation is implemented.
+See the [build instructions](docs/building.md) for Studio and Runtime and the [project format guide](docs/project-format.md) to create and reopen a project.
 
 ## License
 
