@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.003
+
+- Added data-driven LMHS combat, blocking, frame windows, health, hitstop, knockback, and round outcomes.
+- Added attack and stage authoring and an integrated local match with collision and frame diagnostics.
+- Added standalone Runtime project loading and the original Rooftop Relay demonstration.
+- Added schema 3 migration for earlier projects and automated combat, compatibility, and Runtime tests.
+
 ## 0.0.002
 
 - Added fixed-point match state, deterministic movement, animation events, a seeded RNG, input history, snapshots, and checksums.

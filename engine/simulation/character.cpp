@@ -2,6 +2,29 @@
 
 namespace firstframe {
 
+Attack starter_attack(std::size_t slot) {
+    constexpr std::array names{"Quick Jab", "Step Kick", "Hammer Strike", "Pulse"};
+    constexpr std::array startup{3, 6, 9, 12};
+    constexpr std::array active{3, 4, 5, 6};
+    constexpr std::array recovery{7, 12, 19, 22};
+    constexpr std::array damage{65, 95, 155, 125};
+    constexpr std::array range{45, 70, 84, 116};
+    Attack attack;
+    attack.enabled = true;
+    attack.name = names.at(slot);
+    attack.clip = static_cast<Motion>(static_cast<std::size_t>(Motion::AttackL) + slot);
+    attack.startup = startup.at(slot);
+    attack.active = active.at(slot);
+    attack.recovery = recovery.at(slot);
+    attack.damage = damage.at(slot);
+    attack.hitstun = 10 + static_cast<int>(slot) * 5;
+    attack.blockstun = 5 + static_cast<int>(slot) * 2;
+    attack.hitstop = 3 + static_cast<int>(slot);
+    attack.knockback = 3 + static_cast<int>(slot) * 2;
+    attack.hitbox.width = range.at(slot);
+    return attack;
+}
+
 const Animation& animation_for(const Character& character, Motion motion) {
     const auto& clip = character.animations[static_cast<std::size_t>(motion)];
     return clip.frames.empty() ? character.animations[0] : clip;

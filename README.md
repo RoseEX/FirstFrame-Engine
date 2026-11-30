@@ -26,7 +26,7 @@ FirstFrame Engine is a specialized traditional 2D fighting game engine designed 
 The goal is simple: make traditional fighting game development accessible to everyone, from first-time creators to experienced developers. Standard gameplay mechanics should require no programming, with optional Lua scripting for advanced customization.
 
 > [!NOTE]
-> FirstFrame is in early development. Studio supports project management, character and animation editing, per-frame collision boxes, and a local movement preview. The standalone Runtime and automated tests are available. Playable combat and multiplayer are planned.
+> FirstFrame is in early development. Studio supports character, animation, collision, attack, and stage editing with local two-player playtesting. Runtime can play those projects on its own. Multiplayer is planned.
 
 ## Planned features
 
@@ -100,7 +100,7 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | :---: | :--- | :--- |
 | 00 | Engine and Studio foundation | Implemented on `dev` |
 | 01 | Deterministic simulation and character tools | Implemented on `dev` |
-| 02 | Playable combat and game creation | Planned |
+| 02 | Playable combat and game creation | Implemented on `dev` |
 | 0.1.0 | Christmas stabilization and release review | Planned |
 | 03–05 | Expanded combat, input commands, combos and Lua | Planned |
 | 06–07 | Studio refinement and advanced character tools | Planned |
@@ -120,7 +120,7 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 
 ## Getting started
 
-See the [build instructions](docs/building.md) for Studio and Runtime and the [Studio guide](docs/studio-guide.md) to author and preview a character.
+See the [build instructions](docs/building.md) and [Studio guide](docs/studio-guide.md) to create a game, or open the [Rooftop Relay example](examples/rooftop-relay/) to try a local match.
 
 ## License
 

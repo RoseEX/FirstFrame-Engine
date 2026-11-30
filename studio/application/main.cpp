@@ -3,6 +3,7 @@
 #include "editors/character_editor.hpp"
 #include "platform/desktop.hpp"
 #include "project/project.hpp"
+#include "project/demo.hpp"
 
 #include <SDL3/SDL_main.h>
 #include <backends/imgui_impl_sdl3.h>
@@ -85,11 +86,12 @@ struct Studio {
         }
     }
 
-    void open(bool create) {
+    void open(bool create, bool demo = false) {
         try {
             const auto path = fs::absolute(path_from_utf8(location)).lexically_normal();
-            auto loaded = create ? firstframe::create_project(path, new_name) : firstframe::load_project(path);
-            set_status(create ? "Project created." : "Project opened.");
+            auto loaded = demo ? firstframe::create_demo(path)
+                : (create ? firstframe::create_project(path, new_name) : firstframe::load_project(path));
+            set_status(demo ? "Demonstration created." : (create ? "Project created." : "Project opened."));
             activate(path, std::move(loaded));
         } catch (const std::exception& failure) {
             set_status(failure.what(), true);
@@ -186,6 +188,12 @@ struct Studio {
                     open(true);
                 }
                 ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(location.empty());
+                if (ImGui::Button("Create demonstration")) {
+                    open(false, true);
+                }
+                ImGui::EndDisabled();
                 ImGui::EndDisabled();
                 if (dirty()) {
                     ImGui::TextWrapped("Save or revert changes in the Inspector to switch projects.");
@@ -279,8 +287,13 @@ struct ImGuiSession {
 }
 
 int main(int argc, char** argv) {
+    const bool create_demo = argc == 3 && std::string_view(argv[1]) == "--create-demo";
     const bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke-test";
     try {
+        if (create_demo) {
+            firstframe::create_demo(path_from_utf8(argv[2]));
+            return 0;
+        }
         const auto title = "FirstFrame Studio " + std::string(firstframe::version());
         const firstframe::Desktop desktop(title, smoke);
         Studio studio(desktop.renderer());
@@ -338,7 +351,7 @@ int main(int argc, char** argv) {
         return 0;
     } catch (const std::exception& failure) {
         std::cerr << "FirstFrame Studio: " << failure.what() << '\n';
-        if (!smoke) {
+        if (!smoke && !create_demo) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FirstFrame Studio", failure.what(), nullptr);
         }
         return 1;

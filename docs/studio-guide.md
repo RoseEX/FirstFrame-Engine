@@ -7,3 +7,12 @@
 5. Press Ctrl+S to save the project. **Revert** in the project Inspector restores the last saved authoring data. PNG imports are independent project files and remain available on disk.
 
 Player 1 defaults to WASD for directions and F/G/H/J for LMHS. Player 2 uses the arrow keys and numpad 1–4. A gamepad uses the D-pad or left stick for directions and the four face buttons for LMHS. In **Controls**, select a binding and press the desired key or gamepad button. Opposite-direction policy and remapped inputs apply in the current Studio session.
+
+## Build and play a match
+
+1. Select a character in **Characters**, then open **Attacks**. Fill the unassigned LMHS slots with starter attacks, or configure and enable each one. The attack's selected animation can refer to an authored clip. Select **Use hitboxes from animation frames** to use the Hit boxes from that clip during its active ticks.
+2. In **Stages**, create a stage. Set the ground, boundaries, player spawns, round time, and camera range. Import an optional PNG background. The stage preview shows the floor, boundaries, and spawn positions.
+3. In **Local Match**, choose both players and the stage, then select **Start local match**. Hold away to block. Use the collision overlay and frame readouts to inspect contacts. Select **Restart match** to apply current project settings and selections. **Stop match** returns to the setup without changing project data.
+4. Save the project. Open the saved manifest in Runtime to play it outside Studio.
+
+To start with a complete original game, enter an unused manifest path under **Project file** and choose **Create demonstration**.

@@ -1,0 +1,195 @@
+#include "platform/match_view.hpp"
+
+#include "core/tick_clock.hpp"
+#include "project/project.hpp"
+
+#include <algorithm>
+#include <array>
+#include <stdexcept>
+
+namespace firstframe {
+namespace {
+constexpr SDL_Color light{236, 241, 252, 255};
+constexpr std::array<SDL_Color, 2> teams{{{65, 192, 240, 255}, {255, 143, 92, 255}}};
+constexpr std::array<SDL_Color, 3> indicators{{{255, 76, 80, 255}, {62, 186, 255, 255}, {255, 209, 94, 255}}};
+
+struct TargetScope {
+    SDL_Renderer* renderer;
+    SDL_Texture* previous;
+
+    TargetScope(SDL_Renderer* r, SDL_Texture* target) : renderer(r), previous(SDL_GetRenderTarget(r)) {
+        if (!SDL_SetRenderTarget(renderer, target)) {
+            throw std::runtime_error(SDL_GetError());
+        }
+    }
+    ~TargetScope() { SDL_SetRenderTarget(renderer, previous); }
+};
+
+float pixels(Fixed value) {
+    return static_cast<float>(value.bits()) / Fixed::scale;
+}
+
+void color(SDL_Renderer* renderer, SDL_Color value) {
+    SDL_SetRenderDrawColor(renderer, value.r, value.g, value.b, value.a);
+}
+
+void fill(SDL_Renderer* renderer, SDL_FRect rect, SDL_Color value) {
+    color(renderer, value);
+    SDL_RenderFillRect(renderer, &rect);
+}
+
+struct Camera {
+    float center, scale, ground, ground_screen;
+    float x(float value) const { return MatchView::width / 2.0f + (value - center) * scale; }
+    float y(float value) const { return ground_screen - (value - ground) * scale; }
+    SDL_FRect rect(WorldRect box) const {
+        return {x(pixels(box.left)), y(pixels(box.top)), pixels(box.right - box.left) * scale,
+            pixels(box.top - box.bottom) * scale};
+    }
+};
+
+Camera camera_for(const Match& match, bool stage_preview) {
+    const auto& stage = match.stage();
+    const float span = static_cast<float>(stage.right - stage.left);
+    const auto& actors = match.state().fighters;
+    const float middle = (stage.left + stage.right) / 2.0f;
+    const auto scene = [&](float center, float scale) {
+        return Camera{center, scale, static_cast<float>(stage.ground),
+            std::clamp(414.0f - stage.ground * scale, 146.0f, 480.0f)};
+    };
+    if (stage_preview) {
+        return scene(middle, 880.0f / span);
+    }
+    const float scale = std::clamp(920.0f / span, 0.8f, 1.25f);
+    const auto target = (pixels(actors[0].x) + pixels(actors[1].x)) / 2.0f;
+    const float half_view = MatchView::width / (scale * 2);
+    const auto center = span > half_view * 2
+        ? std::clamp(target, stage.left + half_view, stage.right - half_view) : middle;
+    return scene(std::clamp(center, static_cast<float>(stage.camera_left),
+        static_cast<float>(stage.camera_right)), scale);
+}
+
+void text_at(SDL_Renderer* renderer, float x, float y, const std::string& text) {
+    color(renderer, light);
+    SDL_RenderDebugText(renderer, x, y, text.c_str());
+}
+
+const char* result_text(RoundResult result) {
+    switch (result) {
+    case RoundResult::Player1: return "PLAYER 1 WINS";
+    case RoundResult::Player2: return "PLAYER 2 WINS";
+    case RoundResult::Draw: return "DRAW";
+    default: return "";
+    }
+}
+}
+
+MatchView::MatchView(SDL_Renderer* renderer) : renderer_(renderer), sprites_(renderer),
+    target_(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height),
+        SDL_DestroyTexture) {
+    if (!target_) {
+        throw std::runtime_error(SDL_GetError());
+    }
+}
+
+SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& manifest,
+    bool boxes, bool stage_preview) {
+    TargetScope target(renderer_, target_.get());
+    sprites_.begin_frame();
+    diagnostic_.clear();
+    const auto& stage = match.stage();
+    const auto& state = match.state();
+    const auto camera = camera_for(match, stage_preview);
+    color(renderer_, {22, 32, 50, 255});
+    SDL_RenderClear(renderer_);
+    if (!stage.background.empty()) {
+        try {
+            auto* background = sprites_.load(path_to_utf8(sprite_path(manifest, stage.background)));
+            const SDL_FRect bounds{camera.x(static_cast<float>(stage.left)), 0,
+                (stage.right - stage.left) * camera.scale, 414};
+            SDL_RenderTexture(renderer_, background, nullptr, &bounds);
+        } catch (const std::exception& failure) {
+            diagnostic_ = failure.what();
+        }
+    }
+    fill(renderer_, {0, camera.ground_screen, width, height - camera.ground_screen}, {33, 50, 61, 255});
+    fill(renderer_, {0, camera.ground_screen, width, 3}, {104, 151, 158, 255});
+
+    for (std::size_t i = 0; i < state.fighters.size(); ++i) {
+        const auto& actor = state.fighters[i];
+        const auto* frame = match.frame(i);
+        bool drawn = false;
+        if (!stage_preview && frame && !frame->sprite.empty()) {
+            try {
+                auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame->sprite)));
+                const auto source = sprite_region(*frame, *texture);
+                const auto x = pixels(actor.x) +
+                    (actor.face_right ? -frame->origin_x : frame->origin_x - source.w);
+                const auto top = pixels(actor.y) + frame->origin_y;
+                const SDL_FRect destination{camera.x(x), camera.y(top),
+                    source.w * camera.scale, source.h * camera.scale};
+                drawn = SDL_RenderTextureRotated(renderer_, texture, &source, &destination, 0, nullptr,
+                    actor.face_right ? SDL_FLIP_NONE : SDL_FLIP_HORIZONTAL);
+            } catch (const std::exception& failure) {
+                diagnostic_ = failure.what();
+            }
+        }
+        if (!drawn) {
+            const bool low = actor.motion == Motion::Crouch || actor.motion == Motion::Knockout;
+            fill(renderer_, camera.rect(place_box({-12, 0, 24, low ? 38 : 76},
+                actor.x, actor.y, actor.face_right)), teams[i]);
+        }
+        if (boxes && !stage_preview) {
+            for (std::size_t kind = 0; kind < indicators.size(); ++kind) {
+                color(renderer_, indicators[kind]);
+                for (const auto& box : match.collision_boxes(i, static_cast<BoxKind>(kind))) {
+                    const auto area = camera.rect(box);
+                    SDL_RenderRect(renderer_, &area);
+                }
+            }
+        }
+        const float bar_x = i == 0 ? 28.0f : width - 398.0f;
+        const float fraction = static_cast<float>(actor.health) / match.character(i).max_health;
+        if (!stage_preview) {
+            fill(renderer_, {bar_x, 26, 370, 18}, {14, 21, 33, 255});
+            const float hp = std::clamp(fraction, 0.0f, 1.0f) * 370;
+            fill(renderer_, {i == 0 ? bar_x : bar_x + 370 - hp, 26, hp, 18}, teams[i]);
+            text_at(renderer_, bar_x, 51, match.character(i).name.substr(0, 34) + "  " + std::to_string(actor.health));
+        }
+    }
+
+    if (stage_preview) {
+        for (auto bound : {stage.left, stage.right}) {
+            fill(renderer_, {camera.x(static_cast<float>(bound)), 0, 2, camera.ground_screen}, {223, 185, 110, 255});
+        }
+    } else {
+        if (stage.round_seconds != 0) {
+            const auto used_seconds = state.round_ticks / simulation_hz;
+            const auto timer = std::max(0, stage.round_seconds - static_cast<int>(used_seconds));
+            text_at(renderer_, width / 2.0f - 10, 28, std::to_string(timer));
+        }
+        if (state.result != RoundResult::Fighting) {
+            fill(renderer_, {width / 2.0f - 116, 219, 232, 60}, {13, 19, 30, 255});
+            text_at(renderer_, width / 2.0f - 48, 246, result_text(state.result));
+        }
+        if (boxes) {
+            for (std::size_t i = 0; i < state.fighters.size(); ++i) {
+                const auto& actor = state.fighters[i];
+                auto line = std::string(motion_names[static_cast<std::size_t>(actor.motion)]) +
+                    "  frame " + std::to_string(actor.motion_tick + 1);
+                if (actor.attack_slot != no_attack) {
+                    const auto& attack = match.character(i).attacks[actor.attack_slot];
+                    const char* phase = actor.motion_tick < static_cast<unsigned>(attack.startup) ? "startup"
+                        : (match.active_attack(i) ? "active" : "recovery");
+                    line = attack.name + "  " + phase + "  " + std::to_string(actor.motion_tick + 1) +
+                        "/" + std::to_string(attack.length());
+                }
+                text_at(renderer_, i == 0 ? 28.0f : width - 398.0f, 477, line.substr(0, 45));
+            }
+            text_at(renderer_, 28, 499, "Tick " + std::to_string(state.tick) + "  freeze " + std::to_string(state.hitstop));
+        }
+    }
+    text_at(renderer_, 28, 518, stage.name.substr(0, 70));
+    return target_.get();
+}
+}

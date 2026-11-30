@@ -1,5 +1,6 @@
 #pragma once
 #include "core/tick_clock.hpp"
+#include "editors/combat_editor.hpp"
 #include "platform/local_input.hpp"
 #include "platform/sprites.hpp"
 #include "project/project.hpp"
@@ -10,7 +11,7 @@ namespace firstframe {
 
 class CharacterEditor {
 public:
-    explicit CharacterEditor(SDL_Renderer* renderer) : sprites_(renderer) {}
+    explicit CharacterEditor(SDL_Renderer* renderer) : sprites_(renderer), combat_(renderer) {}
     void reset();
     void event(const SDL_Event& event);
     void draw(Project& project, const std::filesystem::path& manifest, unsigned ticks);
@@ -24,6 +25,7 @@ private:
 
     SpriteCache sprites_;
     LocalInput input_;
+    CombatEditor combat_;
     std::optional<Match> match_;
     std::size_t selected_ = 0, dummy_ = 0, motion_ = 0, frame_ = 0, box_ = 0;
     std::optional<std::array<float, 2>> box_start_;

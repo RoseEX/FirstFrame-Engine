@@ -10,6 +10,14 @@ ctest --preset desktop
 
 Launch `build/desktop/bin/FirstFrameStudio.exe` and `build/desktop/bin/FirstFrameRuntime.exe` on Windows. The desktop CTest suite includes a one-frame window and renderer smoke test for each application. Run it in an interactive desktop session.
 
+Play the example in Runtime from the repository root.
+
+```powershell
+& .\build\desktop\bin\FirstFrameRuntime.exe .\examples\rooftop-relay\rooftop-relay.ffproject
+```
+
+Runtime also accepts a dropped manifest and optional 1-based `--p1`, `--p2`, and `--stage` selections. The example's project directory includes its PNGs. For a fresh editable copy, use Studio's **Create demonstration** button or run Studio with `--create-demo PATH.ffproject` in an existing folder.
+
 The headless preset builds the platform-independent targets and tests without SDL or Dear ImGui. It works with the same commands using the `headless` preset on Windows or Linux. The desktop preset also exercises remapping with a virtual SDL gamepad. Studio uses PNG loading built into the pinned SDL release.
 
 | Dependency | Pinned release | License |

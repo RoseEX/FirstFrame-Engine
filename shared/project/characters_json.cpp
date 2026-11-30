@@ -139,13 +139,79 @@ Json update_animation(const Animation& animation, Json data) {
     data["frames"] = std::move(frames);
     return data;
 }
+
+Attack read_attack(const Json& value) {
+    Attack attack;
+    attack.enabled = value.at("enabled").get<bool>();
+    attack.name = string_field(value.at("name"), 100, true);
+    const auto clip = value.at("clip").get<std::string>();
+    const auto found = std::find(motion_names.begin(), motion_names.end(), clip);
+    if (found == motion_names.end()) {
+        throw std::runtime_error("Unknown attack animation.");
+    }
+    attack.clip = static_cast<Motion>(found - motion_names.begin());
+    attack.startup = integer(value.at("startup"), 0, 600);
+    attack.active = integer(value.at("active"), 1, 600);
+    attack.recovery = integer(value.at("recovery"), 0, 600);
+    attack.damage = integer(value.at("damage"), 0, 10000);
+    attack.hitstun = integer(value.at("hitstun"), 0, 600);
+    attack.blockstun = integer(value.at("blockstun"), 0, 600);
+    attack.hitstop = integer(value.at("hitstop"), 0, 600);
+    attack.knockback = integer(value.at("knockback"), 0, 64);
+    attack.frame_hitboxes = value.at("frameHitboxes").get<bool>();
+    attack.hitbox = read_rect(value.at("hitbox"), false);
+    return attack;
+}
+
+void read_combat(Character& character, const Json& combat) {
+    character.max_health = integer(combat.at("maxHealth"), 1, 10000);
+    const auto& priority = combat.at("priority");
+    check_array(priority, 4);
+    if (priority.size() != 4) {
+        throw std::runtime_error("Attack priority must contain L, M, H, S once each.");
+    }
+    std::set<int> used;
+    for (std::size_t i = 0; i < action_names.size(); ++i) {
+        const auto key = priority[i].get<std::string>();
+        const auto found = std::find(action_names.begin(), action_names.end(), key);
+        const auto slot = static_cast<int>(found - action_names.begin());
+        if (found == action_names.end() || !used.insert(slot).second) {
+            throw std::runtime_error("Attack priority must contain L, M, H, S once each.");
+        }
+        character.attack_priority[i] = slot;
+        character.attacks[i] = read_attack(combat.at("attacks").at(std::string(action_names[i])));
+    }
+}
+
+Json update_combat(const Character& character, Json data) {
+    data["maxHealth"] = character.max_health;
+    auto priority = Json::array();
+    auto& attacks = data["attacks"];
+    if (attacks.is_null()) {
+        attacks = Json::object();
+    }
+    for (std::size_t i = 0; i < action_names.size(); ++i) {
+        priority.push_back(action_names.at(character.attack_priority[i]));
+        const auto key = std::string(action_names[i]);
+        const auto& a = character.attacks[i];
+        auto value = attacks.value(key, Json::object());
+        value.update(Json{{"enabled", a.enabled}, {"name", a.name},
+            {"clip", motion_names.at(static_cast<std::size_t>(a.clip))},
+            {"startup", a.startup}, {"active", a.active}, {"recovery", a.recovery}, {"damage", a.damage},
+            {"hitstun", a.hitstun}, {"blockstun", a.blockstun}, {"hitstop", a.hitstop},
+            {"knockback", a.knockback}, {"frameHitboxes", a.frame_hitboxes}, {"hitbox", rect_json(a.hitbox)}});
+        attacks[key] = std::move(value);
+    }
+    data["priority"] = std::move(priority);
+    return data;
+}
 }
 
 bool valid_object_id(const std::string& id) {
     return id.size() == 32 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
-std::vector<Character> read_characters(const Json& definitions) {
+std::vector<Character> read_characters(const Json& definitions, bool combat) {
     check_array(definitions, 128);
     std::vector<Character> characters;
     std::set<std::string> ids;
@@ -165,11 +231,15 @@ std::vector<Character> read_characters(const Json& definitions) {
         if (!animations.is_object()) {
             throw std::runtime_error("Character animations must be an object.");
         }
-        for (std::size_t i = 0; i < motion_names.size(); ++i) {
+        const auto clip_count = combat ? motion_names.size() : std::size_t{7};
+        for (std::size_t i = 0; i < clip_count; ++i) {
             const std::string key(motion_names[i]);
             if (animations.contains(key)) {
                 character.animations[i] = read_animation(animations.at(key));
             }
+        }
+        if (combat) {
+            read_combat(character, data.at("combat"));
         }
         characters.push_back(std::move(character));
     }
@@ -198,7 +268,52 @@ Json write_characters(const std::vector<Character>& characters, const Json& prev
             const std::string key(motion_names[i]);
             animations[key] = update_animation(character.animations[i], animations.value(key, Json::object()));
         }
+        updated["combat"] = update_combat(character, updated.value("combat", Json::object()));
         result.push_back(std::move(updated));
+    }
+    return result;
+}
+
+std::vector<Stage> read_stages(const Json& definitions) {
+    check_array(definitions, 128);
+    std::vector<Stage> stages;
+    std::set<std::string> ids;
+    for (const auto& data : definitions) {
+        Stage stage;
+        stage.id = checked_id(data, ids);
+        stage.name = string_field(data.at("name"), 100, true);
+        stage.background = string_field(data.at("background"), 8192, false);
+        stage.left = integer(data.at("left"), -4096, 4096);
+        stage.right = integer(data.at("right"), -4096, 4096);
+        stage.ground = integer(data.at("ground"), -1024, 1024);
+        if (stage.right - stage.left < 256) {
+            throw std::runtime_error("Stage boundaries must be at least 256 pixels apart.");
+        }
+        stage.camera_left = integer(data.at("cameraLeft"), stage.left, stage.right);
+        stage.camera_right = integer(data.at("cameraRight"), stage.camera_left, stage.right);
+        stage.round_seconds = integer(data.at("roundSeconds"), 0, 999);
+        const auto& spawn = data.at("spawn");
+        check_array(spawn, 2);
+        if (spawn.size() != 2) {
+            throw std::runtime_error("Stage spawn must contain two positions.");
+        }
+        for (std::size_t i = 0; i < stage.spawn.size(); ++i) {
+            stage.spawn[i] = integer(spawn[i], stage.left + 12, stage.right - 12);
+        }
+        stages.push_back(std::move(stage));
+    }
+    return stages;
+}
+
+Json write_stages(const std::vector<Stage>& stages, const Json& previous) {
+    const auto index = index_objects(previous);
+    auto result = Json::array();
+    for (const auto& stage : stages) {
+        auto data = previous_object(index, stage.id);
+        data.update(Json{{"id", stage.id}, {"name", stage.name}, {"background", stage.background},
+            {"left", stage.left}, {"right", stage.right}, {"ground", stage.ground}, {"spawn", stage.spawn},
+            {"cameraLeft", stage.camera_left}, {"cameraRight", stage.camera_right}, {"roundSeconds", stage.round_seconds}});
+        result.push_back(std::move(data));
     }
     return result;
 }

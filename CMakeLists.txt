@@ -11,6 +11,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
 file(STRINGS VERSION FIRSTFRAME_VERSION LIMIT_COUNT 1)
+set(FIRSTFRAME_DEMO_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/examples/rooftop-relay/rooftop-relay.ffproject")
 
 function(firstframe_dependency name repository revision)
     FetchContent_Declare(${name} GIT_REPOSITORY "https://github.com/${repository}.git"
@@ -24,7 +25,8 @@ add_library(firstframe_core STATIC engine/core/version.cpp)
 target_include_directories(firstframe_core PUBLIC engine)
 target_compile_definitions(firstframe_core PRIVATE FIRSTFRAME_VERSION="${FIRSTFRAME_VERSION}")
 
-add_library(firstframe_simulation STATIC engine/simulation/character.cpp engine/simulation/input.cpp engine/simulation/match.cpp)
+add_library(firstframe_simulation STATIC engine/simulation/character.cpp engine/simulation/input.cpp
+    engine/simulation/match.cpp engine/simulation/snapshot.cpp)
 target_link_libraries(firstframe_simulation PUBLIC firstframe_core)
 
 add_library(firstframe_project STATIC shared/project/project.cpp shared/project/characters_json.cpp)
@@ -40,8 +42,9 @@ if(FIRSTFRAME_BUILD_DESKTOP)
     firstframe_dependency(imgui ocornut/imgui b61e56346a92cfcaf1f43a545ca37b0b32239654)
     FetchContent_MakeAvailable(SDL3 imgui)
 
-    add_library(firstframe_desktop STATIC engine/platform/desktop.cpp engine/platform/local_input.cpp engine/platform/sprites.cpp)
-    target_link_libraries(firstframe_desktop PUBLIC firstframe_simulation SDL3::SDL3)
+    add_library(firstframe_desktop STATIC engine/platform/desktop.cpp engine/platform/local_input.cpp
+        engine/platform/sprites.cpp engine/platform/match_view.cpp)
+    target_link_libraries(firstframe_desktop PUBLIC firstframe_project SDL3::SDL3)
 
     add_library(firstframe_imgui STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
@@ -54,7 +57,8 @@ if(FIRSTFRAME_BUILD_DESKTOP)
     target_include_directories(firstframe_imgui PUBLIC ${imgui_SOURCE_DIR})
     target_link_libraries(firstframe_imgui PUBLIC SDL3::SDL3)
 
-    add_executable(FirstFrameStudio studio/application/main.cpp studio/editors/character_editor.cpp)
+    add_executable(FirstFrameStudio studio/application/main.cpp studio/editors/character_editor.cpp
+        studio/editors/combat_editor.cpp studio/project/demo.cpp)
     target_include_directories(FirstFrameStudio PRIVATE studio)
     target_link_libraries(FirstFrameStudio PRIVATE firstframe_desktop firstframe_imgui firstframe_project)
     add_executable(FirstFrameRuntime runtime/main.cpp)
@@ -63,15 +67,17 @@ if(FIRSTFRAME_BUILD_DESKTOP)
     if(BUILD_TESTING)
         add_test(NAME studio_launch COMMAND FirstFrameStudio --smoke-test)
         add_test(NAME runtime_launch COMMAND FirstFrameRuntime --smoke-test)
+        add_test(NAME runtime_rooftop_relay COMMAND FirstFrameRuntime --smoke-test "${FIRSTFRAME_DEMO_PROJECT}")
     endif()
 endif()
 
 if(BUILD_TESTING)
     firstframe_dependency(Catch2 catchorg/Catch2 6ee0826dcae55ed1e06b2c5701981221e979e1e6)
     FetchContent_MakeAvailable(Catch2)
-    add_executable(firstframe_tests tests/project_tests.cpp tests/simulation_tests.cpp)
+    add_executable(firstframe_tests tests/project_tests.cpp tests/simulation_tests.cpp tests/combat_tests.cpp)
     target_link_libraries(firstframe_tests PRIVATE firstframe_project firstframe_core Catch2::Catch2WithMain)
-    target_compile_definitions(firstframe_tests PRIVATE FIRSTFRAME_EXPECTED_VERSION="${FIRSTFRAME_VERSION}")
+    target_compile_definitions(firstframe_tests PRIVATE FIRSTFRAME_EXPECTED_VERSION="${FIRSTFRAME_VERSION}"
+        FIRSTFRAME_DEMO_PROJECT="${FIRSTFRAME_DEMO_PROJECT}")
     include(${catch2_SOURCE_DIR}/extras/Catch.cmake)
     catch_discover_tests(firstframe_tests)
     if(FIRSTFRAME_BUILD_DESKTOP)

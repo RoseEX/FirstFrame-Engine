@@ -73,7 +73,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":3})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":4})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -99,8 +99,42 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their i
     project.characters.push_back(character);
     save_project(manifest, project);
     CHECK(load_project(manifest) == project);
-    CHECK(read().find("\"schemaVersion\": 2") != std::string::npos);
+    CHECK(read().find("\"schemaVersion\": 3") != std::string::npos);
     CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Schema 2 movement and extension data migrate with disabled combat slots") {
+    const auto fresh = create_project(manifest, "Old Studio");
+    const auto id = new_object_id();
+    const auto legacy = std::string(R"({"schemaVersion":2,"id":")") + fresh.id +
+        R"(","name":"Old Studio","characterDefinitions":[{"id":")" + id +
+        R"(","name":"Legacy fighter","movement":{"forward":65536,"backward":65536,"jump":0,"gravity":32768},
+          "animations":{"Idle":{"loop":true,"frames":[]}},"extension":{"old":7}}]})";
+    std::ofstream(manifest) << legacy;
+    auto project = load_project(manifest);
+    REQUIRE(project.characters.size() == 1);
+    CHECK(project.characters[0].id == id);
+    CHECK(project.characters[0].movement.forward == Fixed::pixels(1));
+    CHECK_FALSE(project.characters[0].attacks[0].enabled);
+
+    Stage stage;
+    stage.id = new_object_id();
+    stage.name = "Migrated Stage";
+    stage.spawn = {-60, 60};
+    stage.ground = 2;
+    stage.round_seconds = 0;
+    project.stages.push_back(stage);
+    project.characters[0].attacks[0] = starter_attack(0);
+    project.characters[0].attacks[0].damage = 818;
+    project.characters[0].attack_priority = {3, 0, 1, 2};
+    save_project(manifest, project);
+    CHECK(load_project(manifest) == project);
+    CHECK(read().find("\"old\": 7") != std::string::npos);
+
+    const auto valid = read();
+    project.stages[0].spawn[0] = -5000;
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == valid);
 }
 
 TEST_CASE_METHOD(ProjectFixture, "Character animations and boxes round trip with their stable IDs") {

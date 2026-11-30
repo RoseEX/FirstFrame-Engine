@@ -79,12 +79,15 @@ Json read_document(const fs::path& path) {
 
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
-    if (!schema.is_number_integer() || (schema != 1 && schema != project_schema_version)) {
+    if (!schema.is_number_integer() || (schema != 1 && schema != 2 && schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
-    Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}};
+    Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}, {}};
+    if (schema != 1) {
+        project.characters = read_characters(document.at("characterDefinitions"), schema == project_schema_version);
+    }
     if (schema == project_schema_version) {
-        project.characters = read_characters(document.at("characterDefinitions"));
+        project.stages = read_stages(document.at("stageDefinitions"));
     }
     validate(project);
     return project;
@@ -175,12 +178,19 @@ std::string import_sprite(const fs::path& manifest, const fs::path& source) {
 }
 
 Project create_project(const fs::path& manifest, const std::string& name) {
-    validate_path(manifest);
-    const Project project{random_id(), name, {}};
-    validate(project);
-    write_document(manifest, Json{{"schemaVersion", project_schema_version},
-        {"id", project.id}, {"name", project.name}, {"characterDefinitions", Json::array()}}, false);
+    const Project project{random_id(), name, {}, {}};
+    create_project(manifest, project);
     return project;
+}
+
+void create_project(const fs::path& manifest, const Project& project) {
+    validate_path(manifest);
+    validate(project);
+    const Json document{{"schemaVersion", project_schema_version}, {"id", project.id}, {"name", project.name},
+        {"characterDefinitions", write_characters(project.characters, Json::array())},
+        {"stageDefinitions", write_stages(project.stages, Json::array())}};
+    decode(document);
+    write_document(manifest, document, false);
 }
 
 Project load_project(const fs::path& manifest) {
@@ -201,8 +211,24 @@ void save_project(const fs::path& manifest, const Project& project) {
         throw std::runtime_error("The legacy project has a conflicting characterDefinitions field.");
     }
     const auto previous = document.value("characterDefinitions", Json::array());
+    if (document["schemaVersion"] != project_schema_version) {
+        if (document.contains("stageDefinitions")) {
+            throw std::runtime_error("The legacy project has a conflicting stageDefinitions field.");
+        }
+        for (const auto& character : previous) {
+            if (character.contains("combat")) {
+                throw std::runtime_error("A legacy character has a conflicting combat field.");
+            }
+            for (std::size_t i = 7; i < motion_names.size(); ++i) {
+                if (character.at("animations").contains(std::string(motion_names[i]))) {
+                    throw std::runtime_error("A legacy character has a conflicting combat animation name.");
+                }
+            }
+        }
+    }
     document["schemaVersion"] = project_schema_version;
     document["characterDefinitions"] = write_characters(project.characters, previous);
+    document["stageDefinitions"] = write_stages(project.stages, document.value("stageDefinitions", Json::array()));
     decode(document);
     write_document(manifest, document, true);
 }

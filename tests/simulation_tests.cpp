@@ -168,14 +168,14 @@ TEST_CASE("Animation playback schedules frame entry events in actor order") {
 
 TEST_CASE("Snapshots have a canonical checksum and reject invalid bytes transactionally") {
     Match match(fighters());
-    CHECK(match.snapshot().size() == 99);
-    CHECK(match.checksum() == 0x3a88d1b8644272c0ull);
+    CHECK(match.snapshot().size() == 126);
+    CHECK(match.checksum() == 0x8e1e536181a93655ull);
     const auto original = match.snapshot();
     auto invalid = original;
-    invalid[0] = 2;
+    invalid[0] = 1;
     CHECK_FALSE(match.restore(invalid));
     invalid = original;
-    invalid[13] = 0;
+    invalid[20] = 0;
     CHECK_FALSE(match.restore(invalid));
     CHECK_FALSE(match.restore(std::span(original).first(30)));
     CHECK(match.snapshot() == original);

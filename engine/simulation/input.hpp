@@ -36,7 +36,7 @@ struct InputState {
     InputFrame released() const;
     std::optional<Control> buffered(std::span<const Control> priority, unsigned ticks) const;
     void consume(Control action);
-    void record(InputFrame frame);
+    void record(InputFrame frame, bool advance_buffer = true);
     bool operator==(const InputState&) const = default;
 };
 

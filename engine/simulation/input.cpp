@@ -11,7 +11,7 @@ InputFrame InputState::released() const {
     return {static_cast<std::uint8_t>(history[1].bits & ~history[0].bits)};
 }
 
-void InputState::record(InputFrame frame) {
+void InputState::record(InputFrame frame, bool advance_buffer) {
     std::move_backward(history.begin(), history.end() - 1, history.end());
     history.front() = frame;
     count = std::min<std::uint8_t>(count + 1, history_size);
@@ -19,7 +19,7 @@ void InputState::record(InputFrame frame) {
         auto& age = action_ages[i];
         if (pressed().has(default_action_priority[i])) {
             age = 0;
-        } else if (age < expired) {
+        } else if (advance_buffer && age < expired) {
             ++age;
         }
     }

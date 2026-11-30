@@ -102,6 +102,7 @@ void edit_rect(Rect& rect, int limit, bool source) {
 
 void CharacterEditor::reset() {
     sprites_.clear();
+    combat_.reset();
     match_.reset();
     selected_ = dummy_ = motion_ = frame_ = box_ = 0;
     play_tick_ = 0;
@@ -139,6 +140,18 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
         }
         if (!project.characters.empty() && ImGui::BeginTabItem("Movement Preview")) {
             draw_movement(project, manifest, ticks);
+            ImGui::EndTabItem();
+        }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Attacks")) {
+            combat_.attacks(project.characters[selected_]);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Stages")) {
+            combat_.stages(project, manifest);
+            ImGui::EndTabItem();
+        }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Local Match")) {
+            preview_focused_ = combat_.playtest(project, manifest, ticks, window_focused_, input_, rules_);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Controls")) {
@@ -435,7 +448,13 @@ void CharacterEditor::draw_movement(const Project& project, const std::filesyste
     ImGui::Text("Player 1: %s", project.characters[selected_].name.c_str());
     pick_character("Player 2", project.characters, dummy_);
     if (ImGui::Button("Start / reset preview")) {
-        match_.emplace(std::array{project.characters[selected_], project.characters[dummy_]}, rules_);
+        auto characters = std::array{project.characters[selected_], project.characters[dummy_]};
+        for (auto& character : characters) {
+            for (auto& attack : character.attacks) {
+                attack.enabled = false;
+            }
+        }
+        match_.emplace(std::move(characters), rules_);
         match_paused_ = false;
         last_marker_.clear();
         input_.clear();

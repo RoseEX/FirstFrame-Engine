@@ -1,0 +1,2184 @@
+{
+  "characterDefinitions": [
+    {
+      "animations": {
+        "Attack H": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "823874192b66578c095c7d955bc0b7a1",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "c85fce5da1f89ec46728307065587668",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "8203ffbc707d3a964e90f03a3d5edb77",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1440,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 9
+            },
+            {
+              "boxes": [
+                {
+                  "id": "2b63556e070ded68cf4e6d9901098705",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "0a80dce40ab5c6a64aeac83b595e45fc",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "8332db337f948378f252219196318ed1",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    84,
+                    44
+                  ]
+                }
+              ],
+              "id": "8f0984211ed5ad6f80f738724883aacb",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1152,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 5
+            },
+            {
+              "boxes": [
+                {
+                  "id": "4f418c6b00e9d141e3a341ab49b668de",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "31544f9edac670ff15f54bf484611646",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "8beb5f095797b01b48a91aef1945674e",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 19
+            }
+          ],
+          "loop": false
+        },
+        "Attack L": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "e9cb3d0209fefd385404b376b204b568",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "f8445f0dbebe9f3156d3bd3ddd2e2f36",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "0d6af5420fc9f4594723cb0c4dfa2be3",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 3
+            },
+            {
+              "boxes": [
+                {
+                  "id": "3a22d7ac9dd7642dc631f9dd7eb801f1",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "9877c9b23c3ea72fdef4bb12d52d747e",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "56e9b3ae9cd6b3ea4f655e542643369d",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    45,
+                    44
+                  ]
+                }
+              ],
+              "id": "c6320534bfcedd1792d5aba392daeb4c",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                864,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 3
+            },
+            {
+              "boxes": [
+                {
+                  "id": "cdeee9085b7cbb37ceef852b254b1606",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "a3f1b2deaca8ee07f104d2495dcc26b1",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "2b63c0ffd6aaa9d17c7a7674b9fe5bfd",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 7
+            }
+          ],
+          "loop": false
+        },
+        "Attack M": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "72cd3f3a44de483c602f438941317701",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "e3ce7f13de236158da66d8ab9ce01739",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "970c3f6fe98b44105ec5d9aee926432d",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 6
+            },
+            {
+              "boxes": [
+                {
+                  "id": "6ba68cdd55fad41fe40af608d72f1288",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "edb69115f72b664d6822a23ad54fb3d1",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "c2d1976122cd196a2a9f5fb4e82166c7",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    70,
+                    44
+                  ]
+                }
+              ],
+              "id": "c35543ce25cabef143e57133342a8542",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1008,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 4
+            },
+            {
+              "boxes": [
+                {
+                  "id": "0178a1655c01f8103a5a314392aa77a7",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "c67073295b08857e3f6534ccd989e48a",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "0a64aa7c3c7bd8a193d03d431de835f4",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Attack S": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "1d3b42f241c74ac69749eb65c5f5e19b",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "4c7251340e7ff9350dcf9d38f9b169a9",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "8ab02fba32de9abc9f5ddcc5e90cdb03",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 12
+            },
+            {
+              "boxes": [
+                {
+                  "id": "7b3e8a4c2f3df274528c908e502e05e8",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "b789f69fbf0e3b135d08137ce171d011",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "b4e8de7313ab89de534808a76a1eea9a",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    116,
+                    44
+                  ]
+                }
+              ],
+              "id": "59b3b9528659d45b6ff1ebbc1d777032",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1296,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 6
+            },
+            {
+              "boxes": [
+                {
+                  "id": "676f991f53caf34b24ff927567810cfd",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "c21e5624a12946e2fa7de8fc92e22297",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "d60ddb438e42abc08868144c708287cd",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 22
+            }
+          ],
+          "loop": false
+        },
+        "Attacking": {
+          "frames": [],
+          "loop": true
+        },
+        "Backward": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "5eff4e05eb5a8c0fcc7813da8a3a05f5",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "7fe8dfed387382ff71b5cc2ba6892751",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "3938b04cf4748e3a5797e38d5952feb9",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                432,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 7
+            },
+            {
+              "boxes": [
+                {
+                  "id": "36e420b39ed63a48fa71bef0f91da990",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "ac9c0dff0c2997a405c418f99872c1b1",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "0d775b1a6c44692261617a7d97a695e3",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                288,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 7
+            }
+          ],
+          "loop": true
+        },
+        "Blocking": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "aa8672fb404f44e6953840c00ef5ee5f",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "0a4741a73e7c4eec96d011df73b39439",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "06c40c5077e519e9fb7613ff61aee6e7",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1440,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 10
+            }
+          ],
+          "loop": false
+        },
+        "Crouch": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "d643c65fcb1c82c2153f067435461eab",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    58
+                  ]
+                },
+                {
+                  "id": "58b239ca6d87f6e3c6428c44c12f7880",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    48
+                  ]
+                }
+              ],
+              "id": "f8937caed2e225a4235918dfb615380c",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                576,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Fall": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "1b9281c0629a2698a53af9a28354cf0a",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "8f554a657bd2cd19bb953620a7320eab",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "b34665cbfb00f34956e96833c41eb95d",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                720,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Forward": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "7365df9decd1c5c1ecfd6fed7747bead",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "a588abd53a847718a83f21c0d427011a",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "ce97003307e1f8dcce0dfd022cd14ce2",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                288,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 6
+            },
+            {
+              "boxes": [
+                {
+                  "id": "f9d55c3f3e926ee2760e83f819ad5ae9",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "49e59b850250a52fa4d5977e0d1ecabb",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "f3fc766f8a8619255a938508612a5344",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                432,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 6
+            }
+          ],
+          "loop": true
+        },
+        "Hitstun": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "42ded5d8b6ae87299a0337bc1e6665ed",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    58
+                  ]
+                },
+                {
+                  "id": "5272c90c4c0c44d780755b3efdc223dd",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    48
+                  ]
+                }
+              ],
+              "id": "d1e017a1b616001f56a809c745a33224",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                576,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Idle": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "c5f3d7c382cc7e06589698f98e855f85",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "66bd491ac433e1bce1fac673b60b8f60",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "5d3c7a24a7e9bead776981b1a083202f",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 24
+            },
+            {
+              "boxes": [
+                {
+                  "id": "38953569a275744cc9836233ab6b0fdc",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "366cc924663ddcb4230c2d2110238f8b",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "6cf9e6054febe2e3b6b0f6cf5a276df7",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 20
+            }
+          ],
+          "loop": true
+        },
+        "Jump": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "1d92ff084343c32077cd669c836f7d66",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "3289b5f0701cd2043a27027c52cefa88",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "079e76005ed8377747dfa8b9cb10f88b",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                720,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Knockout": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "2b6b7f013a1e13ace06cf65fed9d78cb",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "005e9f09661ed2bc5662cb43bf0504f2",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "a491505a1f396cf9706194517346af4e",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1584,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/aace7fe6ebfcaafe265ce714608f75be.png",
+              "ticks": 18
+            }
+          ],
+          "loop": false
+        },
+        "Land": {
+          "frames": [],
+          "loop": true
+        }
+      },
+      "combat": {
+        "attacks": {
+          "H": {
+            "active": 5,
+            "blockstun": 9,
+            "clip": "Attack H",
+            "damage": 155,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              84,
+              44
+            ],
+            "hitstop": 5,
+            "hitstun": 20,
+            "knockback": 7,
+            "name": "Hammer Strike",
+            "recovery": 19,
+            "startup": 9
+          },
+          "L": {
+            "active": 3,
+            "blockstun": 5,
+            "clip": "Attack L",
+            "damage": 65,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              45,
+              44
+            ],
+            "hitstop": 3,
+            "hitstun": 10,
+            "knockback": 3,
+            "name": "Quick Jab",
+            "recovery": 7,
+            "startup": 3
+          },
+          "M": {
+            "active": 4,
+            "blockstun": 7,
+            "clip": "Attack M",
+            "damage": 95,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              70,
+              44
+            ],
+            "hitstop": 4,
+            "hitstun": 15,
+            "knockback": 5,
+            "name": "Step Kick",
+            "recovery": 12,
+            "startup": 6
+          },
+          "S": {
+            "active": 6,
+            "blockstun": 11,
+            "clip": "Attack S",
+            "damage": 125,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              116,
+              44
+            ],
+            "hitstop": 6,
+            "hitstun": 25,
+            "knockback": 9,
+            "name": "Pulse",
+            "recovery": 22,
+            "startup": 12
+          }
+        },
+        "maxHealth": 700,
+        "priority": [
+          "L",
+          "M",
+          "H",
+          "S"
+        ]
+      },
+      "id": "89c403fdc42f759975bacd49c3aae460",
+      "movement": {
+        "backward": 196608,
+        "forward": 327680,
+        "gravity": 39322,
+        "jump": 786432
+      },
+      "name": "Relay"
+    },
+    {
+      "animations": {
+        "Attack H": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "d36b96a0151f73a8ffc532e34686a9ae",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "4962cedb9e7761c033a2f5a7cb60c171",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "8ba17e4e80f0f7bae06931b5e8864e64",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1440,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 10
+            },
+            {
+              "boxes": [
+                {
+                  "id": "f6a5ba01db6f58577f54fa76ce91fbcb",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "144d5fc839e51fe0ce2f38190afd2c8f",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "c70e6ca76be718b6b9cc018a9cf99365",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    84,
+                    44
+                  ]
+                }
+              ],
+              "id": "fc1d7b1ea13056a5346d2db7625bac6c",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1152,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 5
+            },
+            {
+              "boxes": [
+                {
+                  "id": "a7f63fcffa0942abe00a5d7a2d167e4d",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "84c8357a78d27af43a9dca69595977de",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "0142f14815c11f652fd700724a3d6e9f",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 19
+            }
+          ],
+          "loop": false
+        },
+        "Attack L": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "ece374a377f86033b16c6f322c172e11",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "145340fedafae740b40265b2ef6e94a2",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "bae12729d879321af1bdef75166b7f8c",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 4
+            },
+            {
+              "boxes": [
+                {
+                  "id": "ebd44cc6900beeed3c103959aafbff50",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "a2a79b8ad210f5d0d33043cea7351bbd",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "f1e2f1db9f447984ca3d7fed5042e92b",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    45,
+                    44
+                  ]
+                }
+              ],
+              "id": "2f15e33215f19873ffdea2643c65c56d",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                864,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 3
+            },
+            {
+              "boxes": [
+                {
+                  "id": "0d3eb0f8f8a6bb80a37a395c9b86c410",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "6a956e8e402121a0ed40814678512fbd",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "fbb50d6f694e5ed8ee5365a7c1369c5f",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 7
+            }
+          ],
+          "loop": false
+        },
+        "Attack M": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "18d4b826428e6ed5d5bf796d17e6c5fc",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "47e45d66df04d54419deb103295a0e7e",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "87fc9e187f5c7c43e235ae3e89b7fc7d",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 7
+            },
+            {
+              "boxes": [
+                {
+                  "id": "866d6fc20da4492e0fbc620dbd47fc41",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "702397f5d5cd5617991e5994a1cdf71f",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "f74b80c1beb430b230a2b8b1593e81fb",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    70,
+                    44
+                  ]
+                }
+              ],
+              "id": "aa588892e03a08a24928afd0f700b978",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1008,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 4
+            },
+            {
+              "boxes": [
+                {
+                  "id": "b3b0740873047e66236e6a6344535ef6",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "be73a008d4b3b170ff37178883cd0384",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "8969d657462874eb8682621c406d1113",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Attack S": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "8ac470e86b3dca5a2a2d3473891a331a",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "3261ae757497152691a176ef3e794c5c",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "9c47e3667703f0e5d2a9162e87ba69e1",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 13
+            },
+            {
+              "boxes": [
+                {
+                  "id": "02fe46f639886ba061f78553f487ef68",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "8fb8208e17650d6c3ae43ca43c2c18a8",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                },
+                {
+                  "id": "05706207b381edbd3887aa7a039543f9",
+                  "kind": "Hit",
+                  "rect": [
+                    12,
+                    24,
+                    116,
+                    44
+                  ]
+                }
+              ],
+              "id": "e91f0520643ce6f0541ed063240fe2ad",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1296,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 6
+            },
+            {
+              "boxes": [
+                {
+                  "id": "24580eaf3467c8faf04037b9908d8116",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "09d4ea661444076bbe9815923ab46acc",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "dfdc2e719dd17713b415815d4f715f74",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 22
+            }
+          ],
+          "loop": false
+        },
+        "Attacking": {
+          "frames": [],
+          "loop": true
+        },
+        "Backward": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "62946642371e8988fbf923c1e2a299b3",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "eee825665780a6df6c1de1ee3823429d",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "6a294898a34503853983f7d86bf6f2c7",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                432,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 7
+            },
+            {
+              "boxes": [
+                {
+                  "id": "b2da938f3fa5bbfafd3dd314c3869a13",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "c468b5050f876e644525f9fe84f2ba8c",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "1350e536ec5514517b537c8f6ec2681e",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                288,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 7
+            }
+          ],
+          "loop": true
+        },
+        "Blocking": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "f666bcbeb638abe1c9c5f05e9a2d9d68",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "1ddb83e5efaa9c1e2eb42249318a195c",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "f6160c4ea057e9a7f469485f3235f891",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1440,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 10
+            }
+          ],
+          "loop": false
+        },
+        "Crouch": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "7675d3cdae7bb87798e068737702e2aa",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    58
+                  ]
+                },
+                {
+                  "id": "277a122d9182adf7583cdea271a9c01e",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    48
+                  ]
+                }
+              ],
+              "id": "b6b783bca25379fdc9ee45f83f5e766c",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                576,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Fall": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "9dcdf6796cc31cdb9ba34210ed734503",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "41ec266fd8a6d605c537adfa04b0c69a",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "b6c848aed85f7a4681ffc5e443d24fe3",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                720,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Forward": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "c4139343d60ddf0b5efdba573aefb101",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "41bdba536009041e7fa0a3b0418582ef",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "a32a84f9fc43ec59975d3f3c37951b3c",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                288,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 6
+            },
+            {
+              "boxes": [
+                {
+                  "id": "8b3b4b73a6b3745079b302d0d0dfb485",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "7855a648d65016b972541026b77dd354",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "c4e4badac7a3b96aed979a215cff924c",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                432,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 6
+            }
+          ],
+          "loop": true
+        },
+        "Hitstun": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "7e8820e757033d3255d261466bd90586",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    58
+                  ]
+                },
+                {
+                  "id": "be43e241bfca617ec3a653e84e9ffa02",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    48
+                  ]
+                }
+              ],
+              "id": "63e84e1124368f3b679bed8fe1721eab",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                576,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Idle": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "57b689fe2fbd249bee1669b5febd6086",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "7fabca37ab270524170b58daf3542124",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "cfff3f4b00b26bfae6b9f2bdaea85bec",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                0,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 24
+            },
+            {
+              "boxes": [
+                {
+                  "id": "972e86db9b80a87740bf45bd88202f17",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "7f82234256e27ca82fabad3f4d3830ff",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "cae65d015ee3c8c829eab25cb05ad42d",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                144,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 20
+            }
+          ],
+          "loop": true
+        },
+        "Jump": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "ead8e84f3fc8f1ca0303a43b9e21cdd0",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "fec1e0d4fc2cd82daaeadb38639b2502",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "a8e061ab51b0425f81cda22817fd1b31",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                720,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 12
+            }
+          ],
+          "loop": false
+        },
+        "Knockout": {
+          "frames": [
+            {
+              "boxes": [
+                {
+                  "id": "853a59bca9d6a73d4d2225a10410a89a",
+                  "kind": "Hurt",
+                  "rect": [
+                    -17,
+                    4,
+                    33,
+                    78
+                  ]
+                },
+                {
+                  "id": "36a0de12c7382f390129ac3310fafb31",
+                  "kind": "Push",
+                  "rect": [
+                    -14,
+                    0,
+                    28,
+                    64
+                  ]
+                }
+              ],
+              "id": "59e2d9d6fab56b7160d856e12f8ea1ed",
+              "marker": "",
+              "originX": 40,
+              "originY": 103,
+              "source": [
+                1584,
+                0,
+                144,
+                110
+              ],
+              "sprite": "assets/ecbb6bf554769afbd9ba96b9ac8e6755.png",
+              "ticks": 18
+            }
+          ],
+          "loop": false
+        },
+        "Land": {
+          "frames": [],
+          "loop": true
+        }
+      },
+      "combat": {
+        "attacks": {
+          "H": {
+            "active": 5,
+            "blockstun": 9,
+            "clip": "Attack H",
+            "damage": 167,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              84,
+              44
+            ],
+            "hitstop": 5,
+            "hitstun": 20,
+            "knockback": 7,
+            "name": "Hammer Strike",
+            "recovery": 19,
+            "startup": 10
+          },
+          "L": {
+            "active": 3,
+            "blockstun": 5,
+            "clip": "Attack L",
+            "damage": 77,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              45,
+              44
+            ],
+            "hitstop": 3,
+            "hitstun": 10,
+            "knockback": 3,
+            "name": "Quick Jab",
+            "recovery": 7,
+            "startup": 4
+          },
+          "M": {
+            "active": 4,
+            "blockstun": 7,
+            "clip": "Attack M",
+            "damage": 107,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              70,
+              44
+            ],
+            "hitstop": 4,
+            "hitstun": 15,
+            "knockback": 5,
+            "name": "Step Kick",
+            "recovery": 12,
+            "startup": 7
+          },
+          "S": {
+            "active": 6,
+            "blockstun": 11,
+            "clip": "Attack S",
+            "damage": 137,
+            "enabled": true,
+            "frameHitboxes": true,
+            "hitbox": [
+              12,
+              24,
+              116,
+              44
+            ],
+            "hitstop": 6,
+            "hitstun": 25,
+            "knockback": 9,
+            "name": "Pulse",
+            "recovery": 22,
+            "startup": 13
+          }
+        },
+        "maxHealth": 780,
+        "priority": [
+          "L",
+          "M",
+          "H",
+          "S"
+        ]
+      },
+      "id": "4b957a73a6aa441be6ce6b68d29ee167",
+      "movement": {
+        "backward": 196608,
+        "forward": 262144,
+        "gravity": 39322,
+        "jump": 655360
+      },
+      "name": "Kiln"
+    }
+  ],
+  "id": "a7e8a15bb9732a631805e607065cc723",
+  "name": "Rooftop Relay",
+  "schemaVersion": 3,
+  "stageDefinitions": [
+    {
+      "background": "assets/708a9e5882c5ac55aa7d60194f865c43.png",
+      "cameraLeft": -480,
+      "cameraRight": 480,
+      "ground": 0,
+      "id": "00ecf10ffa91cfd9115a5311ee8a122c",
+      "left": -480,
+      "name": "Signal Rooftop",
+      "right": 480,
+      "roundSeconds": 60,
+      "spawn": [
+        -58,
+        58
+      ]
+    }
+  ]
+}

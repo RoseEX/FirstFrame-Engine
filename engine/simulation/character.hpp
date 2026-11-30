@@ -10,10 +10,15 @@
 
 namespace firstframe {
 
-enum class Motion : std::uint8_t { Idle, Forward, Backward, Crouch, Jump, Fall, Land, Count };
-inline constexpr std::array<std::string_view, 7> motion_names{
-    "Idle", "Forward", "Backward", "Crouch", "Jump", "Fall", "Land"
+enum class Motion : std::uint8_t {
+    Idle, Forward, Backward, Crouch, Jump, Fall, Land, Attacking, Blocking, Hitstun,
+    Knockout, AttackL, AttackM, AttackH, AttackS, Count
 };
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(Motion::Count)> motion_names{
+    "Idle", "Forward", "Backward", "Crouch", "Jump", "Fall", "Land", "Attacking", "Blocking",
+    "Hitstun", "Knockout", "Attack L", "Attack M", "Attack H", "Attack S"
+};
+inline constexpr std::array<std::string_view, 4> action_names{"L", "M", "H", "S"};
 enum class BoxKind : std::uint8_t { Hit, Hurt, Push };
 
 struct Rect {
@@ -53,11 +58,28 @@ struct Movement {
     bool operator==(const Movement&) const = default;
 };
 
+struct Attack {
+    bool enabled = false;
+    std::string name = "Attack";
+    Motion clip = Motion::Attacking;
+    int startup = 5, active = 3, recovery = 10;
+    int damage = 70, hitstun = 15, blockstun = 8, hitstop = 4;
+    int knockback = 5;
+    bool frame_hitboxes = false;
+    Rect hitbox{12, 24, 58, 44};
+    int length() const { return startup + active + recovery; }
+    bool operator==(const Attack&) const = default;
+};
+Attack starter_attack(std::size_t slot);
+
 struct Character {
     std::string id;
     std::string name = "New Character";
     Movement movement;
     std::array<Animation, motion_names.size()> animations{};
+    int max_health = 1000;
+    std::array<Attack, 4> attacks{};
+    std::array<int, 4> attack_priority{0, 1, 2, 3};
     bool operator==(const Character&) const = default;
 };
 
