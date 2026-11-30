@@ -73,7 +73,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":2})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":3})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -84,4 +84,69 @@ TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected"
 
 TEST_CASE("The build exposes its FirstFrame version") {
     CHECK(version() == std::string_view{FIRSTFRAME_EXPECTED_VERSION});
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their identity and extensions") {
+    const auto original = create_project(manifest, "Legacy");
+    const auto legacy = std::string(R"({"schemaVersion":1,"id":")") + original.id +
+        R"(","name":"Legacy","extension":{"tag":"kept"}})";
+    std::ofstream(manifest) << legacy;
+    auto project = load_project(manifest);
+    CHECK(project == original);
+    CHECK(read() == legacy);
+    Character character;
+    character.id = new_object_id();
+    project.characters.push_back(character);
+    save_project(manifest, project);
+    CHECK(load_project(manifest) == project);
+    CHECK(read().find("\"schemaVersion\": 2") != std::string::npos);
+    CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Character animations and boxes round trip with their stable IDs") {
+    auto project = create_project(manifest, "Studio");
+    Character character;
+    character.id = new_object_id();
+    character.name = "Practice";
+    character.movement.jump = Fixed::raw(780623);
+    AnimationFrame first, second;
+    first.id = new_object_id();
+    first.sprite = "assets/first.png";
+    first.source = {3, 5, 120, 80};
+    first.origin_x = 50;
+    first.origin_y = 80;
+    first.marker = "Ready";
+    first.boxes.push_back({new_object_id(), BoxKind::Push, {-10, 0, 20, 75}});
+    second.id = new_object_id();
+    second.ticks = 8;
+    character.animations[0] = {false, {first, second}};
+    project.characters.push_back(character);
+    save_project(manifest, project);
+    auto document = read();
+    const auto box = document.find("\"kind\": \"Push\"");
+    REQUIRE(box != std::string::npos);
+    document.insert(box, "\"extension\": 7, ");
+    std::ofstream(manifest) << document;
+    std::swap(project.characters[0].animations[0].frames[0], project.characters[0].animations[0].frames[1]);
+    save_project(manifest, project);
+    CHECK(load_project(manifest) == project);
+    CHECK(read().find("\"extension\": 7") != std::string::npos);
+
+    const auto before = read();
+    project.characters[0].animations[0].frames[1].ticks = 0;
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == before);
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Sprite imports use portable unique paths under assets") {
+    const auto source = root / "incoming.png";
+    std::ofstream(source) << "fixture bytes";
+    const auto first = import_sprite(manifest, source);
+    const auto second = import_sprite(manifest, source);
+    CHECK(first != second);
+    CHECK(first.starts_with("assets/"));
+    CHECK(fs::file_size(sprite_path(manifest, first)) == 13);
+    CHECK_THROWS(sprite_path(manifest, "assets/../bad.png"));
+    CHECK_THROWS(sprite_path(manifest, "assets/item:alternate.png"));
+    CHECK_THROWS(sprite_path(manifest, "../bad.png"));
 }

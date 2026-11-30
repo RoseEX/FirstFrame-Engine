@@ -1,0 +1,9 @@
+# Studio character tools
+
+1. Create or open a project in **Workspace → Project file**. In the **Characters** tab, choose **New character**, give it a name, and adjust walking speed, jump, and gravity. Speeds are pixels per tick and gravity is pixels per tick squared.
+2. In **Animation & Boxes**, select a motion and add a frame. Import a PNG by entering its path and clicking **Import PNG**. Studio copies it into the project's `assets` folder. A frame can use the full image or a sprite-sheet region. Duplicate a frame to reuse its sprite and edit the next region. Set duration in ticks, the origin relative to the selected region, and an optional frame-entry event marker. Play, pause, or step through the frames. Motions with no authored clip use Idle.
+3. Enable **Draw boxes**, choose a brush, and drag on the canvas. Red is Hit, blue is Hurt, and gold is Push. Use the Collision Boxes controls to move, resize, duplicate, delete, copy, or paste boxes. Coordinates are relative to the actor origin and Y increases upward. Toggle category visibility to inspect overlapping boxes.
+4. Open **Movement Preview**, choose the second character, then select **Start / reset preview**. Use **Pause** and **Step tick** to inspect motion, animation markers, and positions. Restart after character or input policy changes to test the new definitions.
+5. Press Ctrl+S to save the project. **Revert** in the project Inspector restores the last saved authoring data. PNG imports are independent project files and remain available on disk.
+
+Player 1 defaults to WASD for directions and F/G/H/J for LMHS. Player 2 uses the arrow keys and numpad 1–4. A gamepad uses the D-pad or left stick for directions and the four face buttons for LMHS. In **Controls**, select a binding and press the desired key or gamepad button. Opposite-direction policy and remapped inputs apply in the current Studio session.

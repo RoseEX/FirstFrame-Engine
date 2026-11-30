@@ -1,4 +1,6 @@
 #include "core/version.hpp"
+#include "core/tick_clock.hpp"
+#include "editors/character_editor.hpp"
 #include "platform/desktop.hpp"
 #include "project/project.hpp"
 
@@ -10,6 +12,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -26,18 +29,26 @@ using firstframe::path_from_utf8;
 using firstframe::path_to_utf8;
 
 struct Studio {
+    explicit Studio(SDL_Renderer* renderer) : editor(renderer) {}
     std::string location;
     std::string new_name;
-    std::string edited_name;
     std::string status;
     bool error = false;
     bool close_requested = false;
     fs::path active_path;
     fs::path recent_file;
     std::optional<firstframe::Project> project;
+    std::optional<firstframe::Project> draft;
     std::vector<std::string> recent;
+    firstframe::CharacterEditor editor;
+    bool reset_editor = false;
 
-    bool dirty() const { return project && edited_name != project->name; }
+    bool dirty() const { return project && *draft != *project; }
+
+    void revert() {
+        draft = project;
+        reset_editor = true;
+    }
 
     void read_recent() {
         std::ifstream input(recent_file);
@@ -55,7 +66,7 @@ struct Studio {
     void activate(const fs::path& path, firstframe::Project loaded) {
         active_path = path;
         project = std::move(loaded);
-        edited_name = project->name;
+        revert();
         location = path_to_utf8(path);
         std::erase(recent, location);
         recent.insert(recent.begin(), location);
@@ -87,17 +98,15 @@ struct Studio {
 
     void save() {
         try {
-            auto updated = *project;
-            updated.name = edited_name;
-            firstframe::save_project(active_path, updated);
-            project = std::move(updated);
+            firstframe::save_project(active_path, *draft);
+            project = draft;
             set_status("Project saved.");
         } catch (const std::exception& failure) {
             set_status(failure.what(), true);
         }
     }
 
-    bool draw() {
+    bool draw(unsigned ticks) {
         const auto* viewport = ImGui::GetMainViewport();
         const auto dock = ImGui::GetID("StudioWorkspace");
         if (!ImGui::DockBuilderGetNode(dock)) {
@@ -122,8 +131,9 @@ struct Studio {
                 }
                 if (ImGui::MenuItem("Close project", nullptr, false, project.has_value() && !dirty())) {
                     project.reset();
+                    draft.reset();
                     active_path.clear();
-                    edited_name.clear();
+                    reset_editor = true;
                     set_status("Project closed.");
                 }
                 if (ImGui::MenuItem("Exit")) {
@@ -160,31 +170,39 @@ struct Studio {
         ImGui::End();
 
         if (ImGui::Begin("Workspace")) {
-            ImGui::SeparatorText("Project file");
-            ImGui::TextWrapped("Enter an existing folder and a .ffproject filename.");
-            ImGui::BeginDisabled(dirty());
-            ImGui::InputText("Path", &location);
-            ImGui::BeginDisabled(location.empty());
-            if (ImGui::Button("Open project")) {
-                open(false);
+            if (ImGui::CollapsingHeader("Project file", project ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextWrapped("Enter an existing folder and a .ffproject filename.");
+                ImGui::BeginDisabled(dirty());
+                ImGui::InputText("Path", &location);
+                ImGui::BeginDisabled(location.empty());
+                if (ImGui::Button("Open project")) {
+                    open(false);
+                }
+                ImGui::EndDisabled();
+                ImGui::Spacing();
+                ImGui::InputText("New project name", &new_name);
+                ImGui::BeginDisabled(location.empty() || new_name.empty());
+                if (ImGui::Button("Create project")) {
+                    open(true);
+                }
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+                if (dirty()) {
+                    ImGui::TextWrapped("Save or revert changes in the Inspector to switch projects.");
+                }
             }
-            ImGui::EndDisabled();
-            ImGui::Spacing();
-            ImGui::InputText("New project name", &new_name);
-            ImGui::BeginDisabled(location.empty() || new_name.empty());
-            if (ImGui::Button("Create project")) {
-                open(true);
+            if (reset_editor) {
+                editor.reset();
+                reset_editor = false;
             }
-            ImGui::EndDisabled();
-            ImGui::EndDisabled();
-            if (dirty()) {
-                ImGui::TextWrapped("Save or revert changes in the Inspector to switch projects.");
+            if (draft) {
+                editor.draw(*draft, active_path, ticks);
             }
         }
         ImGui::End();
 
         if (ImGui::Begin("Inspector") && project) {
-            ImGui::InputText("Name", &edited_name);
+            ImGui::InputText("Name", &draft->name);
             ImGui::TextWrapped("ID %s", project->id.c_str());
             ImGui::Text("Schema %d", firstframe::project_schema_version);
             if (dirty()) {
@@ -194,7 +212,7 @@ struct Studio {
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Revert")) {
-                    edited_name = project->name;
+                    revert();
                 }
             }
         }
@@ -221,7 +239,7 @@ struct Studio {
             }
             ImGui::SameLine();
             if (ImGui::Button("Discard and exit")) {
-                edited_name = project->name;
+                revert();
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
@@ -265,7 +283,7 @@ int main(int argc, char** argv) {
     try {
         const auto title = "FirstFrame Studio " + std::string(firstframe::version());
         const firstframe::Desktop desktop(title, smoke);
-        Studio studio;
+        Studio studio(desktop.renderer());
         std::string ini_path;
         if (!smoke) {
             if (char* preferences = SDL_GetPrefPath("FirstFrame", "Studio")) {
@@ -286,11 +304,14 @@ int main(int argc, char** argv) {
             ImGui::GetStyle().FontScaleDpi = display_scale;
         }
 
+        firstframe::TickClock clock;
+        auto last_frame = std::chrono::steady_clock::now();
         bool running;
         do {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 ImGui_ImplSDL3_ProcessEvent(&event);
+                studio.editor.event(event);
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                     studio.close_requested = true;
                 }
@@ -298,7 +319,9 @@ int main(int argc, char** argv) {
             ImGui_ImplSDLRenderer3_NewFrame();
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
-            running = studio.draw();
+            const auto now = std::chrono::steady_clock::now();
+            running = studio.draw(clock.advance(now - last_frame));
+            last_frame = now;
             ImGui::Render();
             if (!SDL_SetRenderDrawColor(desktop.renderer(), 20, 22, 29, 255) ||
                 !SDL_RenderClear(desktop.renderer())) {

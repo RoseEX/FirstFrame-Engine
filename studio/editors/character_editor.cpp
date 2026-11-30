@@ -1,0 +1,555 @@
+#include "editors/character_editor.hpp"
+
+#include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <stdexcept>
+#include <utility>
+
+namespace firstframe {
+namespace {
+
+constexpr std::array<const char*, 3> box_names{"Hit", "Hurt", "Push"};
+constexpr std::array<ImU32, 3> box_colors{
+    IM_COL32(240, 83, 86, 255), IM_COL32(92, 176, 255, 255), IM_COL32(241, 189, 74, 255)
+};
+
+float pixels(Fixed value) {
+    return static_cast<float>(value.bits()) / Fixed::scale;
+}
+
+struct Canvas {
+    ImDrawList* draw;
+    ImVec2 min, max, origin;
+    float scale;
+
+    ImVec2 point(float x, float y) const { return {origin.x + x * scale, origin.y - y * scale}; }
+    explicit Canvas(float height, float zoom)
+        : draw(ImGui::GetWindowDrawList()), min(ImGui::GetCursorScreenPos()),
+          max(min.x + std::max(ImGui::GetContentRegionAvail().x, 1.0f), min.y + height),
+          origin((min.x + max.x) / 2, min.y + height * 0.78f), scale(zoom) {
+        ImGui::InvisibleButton("Canvas", {max.x - min.x, height});
+        draw->PushClipRect(min, max, true);
+        draw->AddRectFilled(min, max, IM_COL32(20, 25, 33, 255));
+        draw->AddLine({min.x, origin.y}, {max.x, origin.y}, IM_COL32(77, 89, 106, 255));
+    }
+    ~Canvas() { draw->PopClipRect(); }
+
+    void box(WorldRect rect, ImU32 color, bool highlight = false) const {
+        const auto top_left = point(pixels(rect.left), pixels(rect.top));
+        const auto bottom_right = point(pixels(rect.right), pixels(rect.bottom));
+        draw->AddRectFilled(top_left, bottom_right, (color & 0x00ffffff) | 0x28000000);
+        draw->AddRect(top_left, bottom_right, color, 0, highlight ? 3.0f : 1.0f);
+    }
+
+    void sprite(const AnimationFrame& frame, const SDL_FRect& region, SDL_Texture* texture,
+        float x, float y, bool face_right) const {
+        const float left = face_right ? x - frame.origin_x : x + frame.origin_x - region.w;
+        const float top = y + frame.origin_y;
+        const ImVec2 uv0{(face_right ? region.x : region.x + region.w) / texture->w, region.y / texture->h};
+        const ImVec2 uv1{(face_right ? region.x + region.w : region.x) / texture->w,
+            (region.y + region.h) / texture->h};
+        draw->AddImage(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(texture)),
+            point(left, top), point(left + region.w, top - region.h), uv0, uv1);
+    }
+};
+
+bool pick_character(const char* label, const std::vector<Character>& characters, std::size_t& selected) {
+    bool changed = false;
+    if (ImGui::BeginCombo(label, characters[selected].name.c_str())) {
+        for (std::size_t i = 0; i < characters.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Selectable(characters[i].name.c_str(), i == selected)) {
+                selected = i;
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+void edit_fixed(const char* label, Fixed& value, float min, float max) {
+    auto number = pixels(value);
+    if (ImGui::DragFloat(label, &number, 0.025f, min, max, "%.3f", ImGuiSliderFlags_AlwaysClamp) &&
+        std::isfinite(number)) {
+        value = Fixed::raw(static_cast<std::int32_t>(std::lround(static_cast<double>(number) * Fixed::scale)));
+    }
+}
+
+std::uint64_t frame_start(const Animation& animation, std::size_t frame) {
+    std::uint64_t start = 0;
+    for (std::size_t i = 0; i < frame; ++i) {
+        start += animation.frames[i].ticks;
+    }
+    return start;
+}
+
+void edit_rect(Rect& rect, int limit, bool source) {
+    int values[] = {rect.x, rect.y, rect.width, rect.height};
+    if (ImGui::InputInt4(source ? "X / Y / W / H" : "X / Y / Width / Height", values)) {
+        const int low = source ? 0 : -limit;
+        const int size_min = source ? 0 : 1;
+        rect = {std::clamp(values[0], low, limit), std::clamp(values[1], low, limit),
+            std::clamp(values[2], size_min, limit), std::clamp(values[3], size_min, limit)};
+    }
+}
+}
+
+void CharacterEditor::reset() {
+    sprites_.clear();
+    match_.reset();
+    selected_ = dummy_ = motion_ = frame_ = box_ = 0;
+    play_tick_ = 0;
+    playing_ = drawing_ = match_paused_ = preview_focused_ = false;
+    box_start_.reset();
+    copied_boxes_.clear();
+    source_file_.clear();
+    diagnostic_.clear();
+    last_marker_.clear();
+    input_.clear();
+}
+
+void CharacterEditor::event(const SDL_Event& event) {
+    input_.event(event);
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        window_focused_ = false;
+        preview_focused_ = false;
+    } else if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+        window_focused_ = true;
+    }
+}
+
+void CharacterEditor::draw(Project& project, const std::filesystem::path& manifest, unsigned ticks) {
+    sprites_.begin_frame();
+    const bool was_focused = preview_focused_;
+    preview_focused_ = false;
+    if (ImGui::BeginTabBar("Character tools")) {
+        if (ImGui::BeginTabItem("Characters")) {
+            draw_character(project);
+            ImGui::EndTabItem();
+        }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Animation & Boxes")) {
+            draw_animation(project.characters[selected_], manifest, ticks);
+            ImGui::EndTabItem();
+        }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Movement Preview")) {
+            draw_movement(project, manifest, ticks);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Controls")) {
+            draw_controls();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    if (was_focused && !preview_focused_) {
+        input_.clear();
+    }
+}
+
+void CharacterEditor::draw_character(Project& project) {
+    if (ImGui::Button("New character") && project.characters.size() < 128) {
+        Character character;
+        character.id = new_object_id();
+        character.name = "Character " + std::to_string(project.characters.size() + 1);
+        project.characters.push_back(std::move(character));
+        selected_ = project.characters.size() - 1;
+        motion_ = frame_ = box_ = 0;
+        playing_ = false;
+    }
+    if (project.characters.empty()) {
+        ImGui::TextWrapped("Create a character to edit movement and animation.");
+        return;
+    }
+    if (pick_character("Character", project.characters, selected_)) {
+        motion_ = frame_ = box_ = 0;
+        playing_ = false;
+    }
+    auto& character = project.characters[selected_];
+    ImGui::InputText("Character name", &character.name);
+    ImGui::SeparatorText("Movement");
+    edit_fixed("Forward / tick", character.movement.forward, 0, 64);
+    edit_fixed("Backward / tick", character.movement.backward, 0, 64);
+    edit_fixed("Jump / tick", character.movement.jump, 0, 64);
+    edit_fixed("Gravity / tick", character.movement.gravity, 1.0f / Fixed::scale, 32);
+}
+
+void CharacterEditor::draw_animation(Character& character, const std::filesystem::path& manifest, unsigned ticks) {
+    ImGui::TextUnformatted(character.name.c_str());
+    if (ImGui::BeginCombo("Motion", motion_names[motion_].data())) {
+        for (std::size_t i = 0; i < motion_names.size(); ++i) {
+            if (ImGui::Selectable(motion_names[i].data(), motion_ == i)) {
+                motion_ = i;
+                frame_ = box_ = 0;
+                playing_ = false;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    auto& animation = character.animations[motion_];
+    if (ImGui::Button(playing_ ? "Pause animation" : "Play animation") && !animation.frames.empty()) {
+        playing_ = !playing_;
+        play_tick_ = frame_start(animation, frame_);
+        box_start_.reset();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Loop", &animation.loop);
+
+    if (playing_) {
+        play_tick_ += ticks;
+        const auto next_frame = sample(animation, play_tick_).index;
+        if (frame_ != next_frame) {
+            box_ = 0;
+        }
+        frame_ = next_frame;
+    }
+    ImGui::BeginDisabled(playing_);
+    if (ImGui::Button("Add frame") && animation.frames.size() < 256) {
+        AnimationFrame created;
+        created.id = new_object_id();
+        animation.frames.push_back(std::move(created));
+        frame_ = animation.frames.size() - 1;
+        box_ = 0;
+    }
+    if (animation.frames.empty()) {
+        ImGui::EndDisabled();
+        return;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Previous frame") && frame_ > 0) {
+        --frame_;
+        box_ = 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Next frame") && frame_ + 1 < animation.frames.size()) {
+        ++frame_;
+        box_ = 0;
+    }
+    ImGui::SameLine();
+    ImGui::Text("%zu / %zu", frame_ + 1, animation.frames.size());
+    if (ImGui::Button("Duplicate frame") && animation.frames.size() < 256) {
+        auto copy = animation.frames[frame_];
+        copy.id = new_object_id();
+        for (auto& box : copy.boxes) {
+            box.id = new_object_id();
+        }
+        ++frame_;
+        animation.frames.insert(animation.frames.begin() + frame_, std::move(copy));
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Move earlier") && frame_ > 0) {
+        std::swap(animation.frames[frame_], animation.frames[frame_ - 1]);
+        --frame_;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Move later") && frame_ + 1 < animation.frames.size()) {
+        std::swap(animation.frames[frame_], animation.frames[frame_ + 1]);
+        ++frame_;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Remove frame")) {
+        animation.frames.erase(animation.frames.begin() + frame_);
+        frame_ = animation.frames.empty() ? 0 : std::min(frame_, animation.frames.size() - 1);
+        box_ = 0;
+        ImGui::EndDisabled();
+        return;
+    }
+    auto& frame = animation.frames[frame_];
+    ImGui::DragInt("Duration in ticks", &frame.ticks, 1, 1, 600, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::InputText("Event marker", &frame.marker);
+    ImGui::EndDisabled();
+
+    draw_frame_canvas(frame, manifest);
+
+    ImGui::BeginDisabled(playing_);
+    if (ImGui::CollapsingHeader("Sprite", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::InputText("PNG path", &source_file_);
+        ImGui::BeginDisabled(source_file_.empty());
+        if (ImGui::Button("Import PNG")) {
+            try {
+                const auto source = path_from_utf8(source_file_);
+                if (!std::filesystem::is_regular_file(source)) {
+                    throw std::runtime_error("Choose an existing PNG file to import.");
+                }
+                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
+                    SDL_LoadPNG(source_file_.c_str()), SDL_DestroySurface);
+                if (!image) {
+                    throw std::runtime_error(std::string("Could not import PNG: ") + SDL_GetError());
+                }
+                frame.sprite = import_sprite(manifest, source);
+                frame.source = {0, 0, 0, 0};
+                frame.origin_x = image->w / 2;
+                frame.origin_y = image->h;
+                diagnostic_.clear();
+            } catch (const std::exception& failure) {
+                diagnostic_ = failure.what();
+            }
+        }
+        ImGui::EndDisabled();
+        if (!frame.sprite.empty()) {
+            ImGui::TextWrapped("%s", frame.sprite.c_str());
+            edit_rect(frame.source, 16384, true);
+            int origin[] = {frame.origin_x, frame.origin_y};
+            if (ImGui::InputInt2("Origin X / Y", origin)) {
+                frame.origin_x = std::clamp(origin[0], -16384, 16384);
+                frame.origin_y = std::clamp(origin[1], -16384, 16384);
+            }
+            if (ImGui::Button("Remove sprite reference")) {
+                frame.sprite.clear();
+            }
+        }
+    }
+    if (ImGui::CollapsingHeader("Collision Boxes", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Button("Copy boxes")) {
+            copied_boxes_ = frame.boxes;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Paste boxes") && !copied_boxes_.empty() &&
+            frame.boxes.size() + copied_boxes_.size() <= 64) {
+            for (auto copied : copied_boxes_) {
+                copied.id = new_object_id();
+                frame.boxes.push_back(std::move(copied));
+            }
+        }
+        for (std::size_t i = 0; i < frame.boxes.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            const std::string label = std::string(box_names[static_cast<std::size_t>(frame.boxes[i].kind)]) +
+                " " + std::to_string(i + 1);
+            if (ImGui::Selectable(label.c_str(), box_ == i)) {
+                box_ = i;
+            }
+            ImGui::PopID();
+        }
+        if (!frame.boxes.empty()) {
+            box_ = std::min(box_, frame.boxes.size() - 1);
+            auto& box = frame.boxes[box_];
+            int category = static_cast<int>(box.kind);
+            if (ImGui::Combo("Category", &category, box_names.data(), box_names.size())) {
+                box.kind = static_cast<BoxKind>(category);
+                if (box.kind == BoxKind::Push) {
+                    box.rect = {std::clamp(box.rect.x, -128, 128), std::clamp(box.rect.y, -128, 128),
+                        std::min(box.rect.width, 128), std::min(box.rect.height, 128)};
+                }
+            }
+            edit_rect(box.rect, box.kind == BoxKind::Push ? 128 : 4096, false);
+            if (ImGui::Button("Duplicate box") && frame.boxes.size() < 64) {
+                auto copy = box;
+                copy.id = new_object_id();
+                frame.boxes.push_back(std::move(copy));
+                box_ = frame.boxes.size() - 1;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remove box")) {
+                frame.boxes.erase(frame.boxes.begin() + box_);
+                box_ = frame.boxes.empty() ? 0 : std::min(box_, frame.boxes.size() - 1);
+            }
+        }
+    }
+    ImGui::EndDisabled();
+    if (!diagnostic_.empty()) {
+        ImGui::TextWrapped("%s", diagnostic_.c_str());
+    }
+}
+
+void CharacterEditor::draw_frame_canvas(AnimationFrame& frame, const std::filesystem::path& manifest) {
+    ImGui::Checkbox("Draw boxes", &drawing_);
+    ImGui::SameLine();
+    int category = static_cast<int>(draw_kind_);
+    ImGui::SetNextItemWidth(100);
+    if (ImGui::Combo("Brush", &category, box_names.data(), box_names.size())) {
+        draw_kind_ = static_cast<BoxKind>(category);
+    }
+    ImGui::SliderFloat("Zoom", &zoom_, 0.25f, 4.0f, "%.2fx");
+    for (std::size_t i = 0; i < box_names.size(); ++i) {
+        if (i != 0) {
+            ImGui::SameLine();
+        }
+        ImGui::Checkbox(box_names[i], &visible_boxes_[i]);
+    }
+
+    std::string error;
+    {
+        const Canvas canvas(220, zoom_);
+        if (!frame.sprite.empty()) {
+            try {
+                auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame.sprite)));
+                canvas.sprite(frame, sprite_region(frame, *texture), texture, 0, 0, true);
+            } catch (const std::exception& failure) {
+                error = failure.what();
+            }
+        }
+        for (std::size_t i = 0; i < frame.boxes.size(); ++i) {
+            const auto& box = frame.boxes[i];
+            const auto kind = static_cast<std::size_t>(box.kind);
+            if (visible_boxes_[kind]) {
+                canvas.box(place_box(box.rect, {}, {}, true), box_colors[kind], box_ == i);
+            }
+        }
+        canvas.draw->AddCircleFilled(canvas.origin, 3, IM_COL32(236, 240, 247, 255));
+
+        if (!drawing_ || playing_) {
+            box_start_.reset();
+        } else {
+            const auto mouse = ImGui::GetIO().MousePos;
+            const auto bounded = ImVec2(std::clamp(mouse.x, canvas.min.x, canvas.max.x),
+                std::clamp(mouse.y, canvas.min.y, canvas.max.y));
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+                box_start_ = {bounded.x, bounded.y};
+            }
+            if (box_start_) {
+                const auto start = *box_start_;
+                const auto color = box_colors[static_cast<std::size_t>(draw_kind_)];
+                canvas.draw->AddRect({std::min(start[0], bounded.x), std::min(start[1], bounded.y)},
+                    {std::max(start[0], bounded.x), std::max(start[1], bounded.y)}, color);
+                if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    const int limit = draw_kind_ == BoxKind::Push ? 128 : 4096;
+                    if (frame.boxes.size() < 64 && std::abs(start[0] - bounded.x) > 2 &&
+                        std::abs(start[1] - bounded.y) > 2) {
+                        auto snap = [limit](float value) {
+                            return std::clamp(static_cast<int>(std::lround(value)), -limit, limit);
+                        };
+                        const auto a = canvas.point(0, 0);
+                        const int x = snap((std::min(start[0], bounded.x) - a.x) / zoom_);
+                        const int y = snap((a.y - std::max(start[1], bounded.y)) / zoom_);
+                        const int w = std::clamp(static_cast<int>(std::lround(std::abs(start[0] - bounded.x) / zoom_)), 1, limit);
+                        const int h = std::clamp(static_cast<int>(std::lround(std::abs(start[1] - bounded.y) / zoom_)), 1, limit);
+                        frame.boxes.push_back({new_object_id(), draw_kind_, {x, y, w, h}});
+                        box_ = frame.boxes.size() - 1;
+                    }
+                    box_start_.reset();
+                }
+            }
+        }
+    }
+    if (!error.empty()) {
+        ImGui::TextWrapped("%s", error.c_str());
+    }
+}
+
+void CharacterEditor::draw_movement(const Project& project, const std::filesystem::path& manifest, unsigned ticks) {
+    ImGui::Text("Player 1: %s", project.characters[selected_].name.c_str());
+    pick_character("Player 2", project.characters, dummy_);
+    if (ImGui::Button("Start / reset preview")) {
+        match_.emplace(std::array{project.characters[selected_], project.characters[dummy_]}, rules_);
+        match_paused_ = false;
+        last_marker_.clear();
+        input_.clear();
+    }
+    if (!match_) {
+        return;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(match_paused_ ? "Resume" : "Pause")) {
+        match_paused_ = !match_paused_;
+    }
+    ImGui::SameLine();
+    const bool step = ImGui::Button("Step tick");
+    ImGui::SameLine();
+    ImGui::Checkbox("Overlay boxes", &show_boxes_);
+    preview_focused_ = window_focused_ && ImGui::IsWindowFocused() && !ImGui::GetIO().WantTextInput;
+    const auto steps = step ? 1u : (match_paused_ || !preview_focused_ ? 0u : ticks);
+    for (unsigned tick = 0; tick < steps; ++tick) {
+        const auto events = match_->step(input_.take());
+        for (const auto& event : events.entries()) {
+            if (event.kind == EventKind::AnimationMarker) {
+                last_marker_ = "P" + std::to_string(event.actor) + ": " + event.marker;
+            }
+        }
+    }
+
+    std::string error;
+    {
+        const float scale = std::max(0.01f, ImGui::GetContentRegionAvail().x / 980.0f);
+        const Canvas canvas(230, scale);
+        for (std::size_t i = 0; i < match_->state().fighters.size(); ++i) {
+            const auto& actor = match_->state().fighters[i];
+            const auto& clip = animation_for(match_->character(i), actor.motion);
+            const auto* frame = clip.frames.empty() ? nullptr : &clip.frames[sample(clip, actor.motion_tick).index];
+            bool rendered = false;
+            if (frame && !frame->sprite.empty()) {
+                try {
+                    auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame->sprite)));
+                    canvas.sprite(*frame, sprite_region(*frame, *texture), texture,
+                        pixels(actor.x), pixels(actor.y), actor.face_right);
+                    rendered = true;
+                } catch (const std::exception& failure) {
+                    error = failure.what();
+                }
+            }
+            if (!rendered) {
+                const int height = actor.motion == Motion::Crouch ? 42 : 80;
+                canvas.box(place_box({-12, 0, 24, height}, actor.x, actor.y, actor.face_right),
+                    i == 0 ? box_colors[1] : box_colors[0], true);
+            }
+            if (show_boxes_ && frame) {
+                for (const auto& box : frame->boxes) {
+                    canvas.box(place_box(box.rect, actor.x, actor.y, actor.face_right),
+                        box_colors[static_cast<std::size_t>(box.kind)]);
+                }
+            }
+            const auto p = canvas.point(pixels(actor.x), pixels(actor.y));
+            canvas.draw->AddCircleFilled(p, 3, IM_COL32(235, 239, 248, 255));
+        }
+    }
+    if (!error.empty()) {
+        ImGui::TextWrapped("%s", error.c_str());
+    }
+    const auto& state = match_->state();
+    ImGui::Text("Tick %llu", static_cast<unsigned long long>(state.tick));
+    for (std::size_t i = 0; i < state.fighters.size(); ++i) {
+        const auto& actor = state.fighters[i];
+        ImGui::Text("P%zu  %s  X %.2f  Y %.2f   %s%s%s%s", i + 1,
+            motion_names[static_cast<std::size_t>(actor.motion)].data(), pixels(actor.x), pixels(actor.y),
+            actor.input.held().has(Control::Light) ? "L " : "",
+            actor.input.held().has(Control::Medium) ? "M " : "",
+            actor.input.held().has(Control::Heavy) ? "H " : "",
+            actor.input.held().has(Control::Special) ? "S" : "");
+    }
+    ImGui::TextUnformatted(last_marker_.c_str());
+}
+
+void CharacterEditor::draw_controls() {
+    constexpr const char* policies[] = {"Neutral", "Left / Down wins", "Right / Up wins"};
+    int horizontal = static_cast<int>(rules_.horizontal);
+    int vertical = static_cast<int>(rules_.vertical);
+    if (ImGui::Combo("Opposite horizontal inputs", &horizontal, policies, 3)) {
+        rules_.horizontal = static_cast<Opposites>(horizontal);
+    }
+    if (ImGui::Combo("Opposite vertical inputs", &vertical, policies, 3)) {
+        rules_.vertical = static_cast<Opposites>(vertical);
+    }
+    ImGui::TextWrapped("Select a mapping and press a key or gamepad button. Escape cancels. Reset the preview to apply opposite-input policy changes.");
+    if (input_.capturing()) {
+        ImGui::TextUnformatted("Waiting for a key or gamepad button...");
+    }
+    if (ImGui::BeginTable("Bindings", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableSetupColumn("Action");
+        ImGui::TableSetupColumn("Player 1");
+        ImGui::TableSetupColumn("Player 2");
+        ImGui::TableHeadersRow();
+        for (std::size_t control = 0; control < control_names.size(); ++control) {
+            ImGui::PushID(static_cast<int>(control));
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(control_names[control]);
+            for (std::size_t player = 0; player < input_.keys.size(); ++player) {
+                ImGui::PushID(static_cast<int>(player));
+                ImGui::TableSetColumnIndex(static_cast<int>(player + 1));
+                const auto key = SDL_GetScancodeName(input_.keys[player][control]);
+                const auto button = SDL_GetGamepadStringForButton(input_.buttons[player][control]);
+                if (ImGui::Button((std::string(key ? key : "?") + " / " + (button ? button : "?")).c_str())) {
+                    input_.capture(player, control);
+                }
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+}
+}

@@ -26,7 +26,7 @@ FirstFrame Engine is a specialized traditional 2D fighting game engine designed 
 The goal is simple: make traditional fighting game development accessible to everyone, from first-time creators to experienced developers. Standard gameplay mechanics should require no programming, with optional Lua scripting for advanced customization.
 
 > [!NOTE]
-> FirstFrame is in early development. The foundation includes Studio project creation, editing and saving, a standalone Runtime window, and automated tests. The gameplay and multiplayer features below are planned.
+> FirstFrame is in early development. Studio supports project management, character and animation editing, per-frame collision boxes, and a local movement preview. The standalone Runtime and automated tests are available. Playable combat and multiplayer are planned.
 
 ## Planned features
 
@@ -99,7 +99,7 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | Phase | Milestone | Status |
 | :---: | :--- | :--- |
 | 00 | Engine and Studio foundation | Implemented on `dev` |
-| 01 | Deterministic simulation and character tools | Planned |
+| 01 | Deterministic simulation and character tools | Implemented on `dev` |
 | 02 | Playable combat and game creation | Planned |
 | 0.1.0 | Christmas stabilization and release review | Planned |
 | 03–05 | Expanded combat, input commands, combos and Lua | Planned |
@@ -120,7 +120,7 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 
 ## Getting started
 
-See the [build instructions](docs/building.md) for Studio and Runtime and the [project format guide](docs/project-format.md) to create and reopen a project.
+See the [build instructions](docs/building.md) for Studio and Runtime and the [Studio guide](docs/studio-guide.md) to author and preview a character.
 
 ## License
 

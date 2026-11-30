@@ -10,7 +10,7 @@ ctest --preset desktop
 
 Launch `build/desktop/bin/FirstFrameStudio.exe` and `build/desktop/bin/FirstFrameRuntime.exe` on Windows. The desktop CTest suite includes a one-frame window and renderer smoke test for each application. Run it in an interactive desktop session.
 
-The headless preset builds the platform-independent targets and tests without SDL or Dear ImGui. It works with the same commands using the `headless` preset on Windows or Linux.
+The headless preset builds the platform-independent targets and tests without SDL or Dear ImGui. It works with the same commands using the `headless` preset on Windows or Linux. The desktop preset also exercises remapping with a virtual SDL gamepad. Studio uses PNG loading built into the pinned SDL release.
 
 | Dependency | Pinned release | License |
 | --- | --- | --- |

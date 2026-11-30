@@ -1,0 +1,40 @@
+#pragma once
+#include "core/tick_clock.hpp"
+#include "platform/local_input.hpp"
+#include "platform/sprites.hpp"
+#include "project/project.hpp"
+
+#include <optional>
+
+namespace firstframe {
+
+class CharacterEditor {
+public:
+    explicit CharacterEditor(SDL_Renderer* renderer) : sprites_(renderer) {}
+    void reset();
+    void event(const SDL_Event& event);
+    void draw(Project& project, const std::filesystem::path& manifest, unsigned ticks);
+
+private:
+    void draw_character(Project& project);
+    void draw_animation(Character& character, const std::filesystem::path& manifest, unsigned ticks);
+    void draw_frame_canvas(AnimationFrame& frame, const std::filesystem::path& manifest);
+    void draw_movement(const Project& project, const std::filesystem::path& manifest, unsigned ticks);
+    void draw_controls();
+
+    SpriteCache sprites_;
+    LocalInput input_;
+    std::optional<Match> match_;
+    std::size_t selected_ = 0, dummy_ = 0, motion_ = 0, frame_ = 0, box_ = 0;
+    std::optional<std::array<float, 2>> box_start_;
+    std::vector<CollisionBox> copied_boxes_;
+    std::string source_file_, diagnostic_, last_marker_;
+    std::uint64_t play_tick_ = 0;
+    float zoom_ = 1.0f;
+    bool playing_ = false, drawing_ = false, show_boxes_ = true;
+    bool preview_focused_ = false, match_paused_ = false, window_focused_ = true;
+    std::array<bool, 3> visible_boxes_{true, true, true};
+    BoxKind draw_kind_ = BoxKind::Hurt;
+    InputRules rules_{};
+};
+}

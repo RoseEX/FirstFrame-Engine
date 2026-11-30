@@ -1,4 +1,5 @@
 #include "project/project.hpp"
+#include "project/characters_json.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -35,8 +36,7 @@ void validate_path(const fs::path& path) {
 }
 
 void validate(const Project& project) {
-    if (project.id.size() != 32 ||
-        project.id.find_first_not_of("0123456789abcdef") != std::string::npos) {
+    if (!valid_object_id(project.id)) {
         throw std::runtime_error("Invalid project ID.");
     }
     if (project.name.size() > 200 ||
@@ -79,10 +79,13 @@ Json read_document(const fs::path& path) {
 
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
-    if (!schema.is_number_integer() || schema != project_schema_version) {
+    if (!schema.is_number_integer() || (schema != 1 && schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
-    Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>()};
+    Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}};
+    if (schema == project_schema_version) {
+        project.characters = read_characters(document.at("characterDefinitions"));
+    }
     validate(project);
     return project;
 }
@@ -110,6 +113,29 @@ void write_document(const fs::path& path, const Json& document, bool replace) {
     }
 #endif
 }
+
+void reject_link(const fs::path& path) {
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const auto error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            return;
+        }
+        throw std::system_error(static_cast<int>(error), std::system_category(), "Could not check the sprite path");
+    }
+    const bool link = (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    const bool link = fs::is_symlink(fs::symlink_status(path));
+#endif
+    if (link) {
+        throw std::runtime_error("Sprite paths cannot pass through links or junctions inside the assets folder.");
+    }
+}
+}
+
+std::string new_object_id() {
+    return random_id();
 }
 
 fs::path path_from_utf8(const std::string& value) {
@@ -121,12 +147,39 @@ std::string path_to_utf8(const fs::path& path) {
     return {value.begin(), value.end()};
 }
 
+fs::path sprite_path(const fs::path& manifest, const std::string& relative) {
+    const auto path = path_from_utf8(relative);
+    if (!relative.starts_with("assets/") || relative.find_first_of("\\:*?<>|\r\n\t") != std::string::npos ||
+        relative.find('\0') != std::string::npos ||
+        path.has_root_path() || path.extension() != ".png") {
+        throw std::runtime_error("Sprite paths must reference a project PNG under assets/.");
+    }
+    auto target = fs::absolute(manifest).lexically_normal().parent_path();
+    for (const auto& component : path) {
+        const auto name = path_to_utf8(component);
+        if (name.empty() || name.ends_with('.') || name.ends_with(' ')) {
+            throw std::runtime_error("Sprite paths must stay inside the project.");
+        }
+        target /= component;
+        reject_link(target);
+    }
+    return target;
+}
+
+std::string import_sprite(const fs::path& manifest, const fs::path& source) {
+    const auto relative = "assets/" + random_id() + ".png";
+    const auto target = sprite_path(manifest, relative);
+    fs::create_directories(target.parent_path());
+    fs::copy_file(source, target);
+    return relative;
+}
+
 Project create_project(const fs::path& manifest, const std::string& name) {
     validate_path(manifest);
-    const Project project{random_id(), name};
+    const Project project{random_id(), name, {}};
     validate(project);
     write_document(manifest, Json{{"schemaVersion", project_schema_version},
-        {"id", project.id}, {"name", project.name}}, false);
+        {"id", project.id}, {"name", project.name}, {"characterDefinitions", Json::array()}}, false);
     return project;
 }
 
@@ -139,10 +192,18 @@ void save_project(const fs::path& manifest, const Project& project) {
     validate_path(manifest);
     validate(project);
     auto document = read_document(manifest);
-    if (decode(document).id != project.id) {
+    const auto existing = decode(document);
+    if (existing.id != project.id) {
         throw std::runtime_error("The project on disk has a different ID.");
     }
     document["name"] = project.name;
+    if (document["schemaVersion"] == 1 && document.contains("characterDefinitions")) {
+        throw std::runtime_error("The legacy project has a conflicting characterDefinitions field.");
+    }
+    const auto previous = document.value("characterDefinitions", Json::array());
+    document["schemaVersion"] = project_schema_version;
+    document["characterDefinitions"] = write_characters(project.characters, previous);
+    decode(document);
     write_document(manifest, document, true);
 }
 }

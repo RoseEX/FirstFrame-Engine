@@ -1,12 +1,12 @@
 # Development status
 
 - **Milestone** — December 24, 2026 target for 0.1.0, subject to acceptance and owner approval.
-- **Branch and version** — dev, 0.0.001.
-- **Phase** — Phase 00, Engine and Studio Foundation, complete. Owner approved Medium effort.
-- **Implemented** — Modular build targets and pinned dependencies, Studio and Runtime desktop shells, schema 1 project workflow, version metadata, and tests.
-- **Compatibility** — First project format. No earlier schemas require migration. See [project format](project-format.md).
-- **Architectural decisions** — The project model and engine core build without desktop dependencies. Desktop apps share SDL support. Future simulation will be a separate headless C++ target.
-- **Verification** — Windows UCRT64 GCC 15.2, CMake 4.2.3, and Ninja built both presets. CTest passed 7 desktop tests and 5 headless tests, including both desktop launches. In Studio, created a project, edited its name, saved with Ctrl+S, closed it, and reopened it from Recent Projects. The saved name and ID matched. A native Linux environment was unavailable.
-- **Known limitations** — Studio uses Dear ImGui with keyboard navigation. Runtime currently opens a versioned window. Phase 01 supplies simulation and character tools and Phase 02 adds playable combat and standalone game loading.
-- **Pending** — Phase 01 requires High effort and explicit owner approval.
-- **Next steps after approval** — Establish fixed-point and tick primitives, snapshot and checksum tests, logical inputs and movement, then share those fundamentals with Studio character, animation, and collision authoring.
+- **Branch and version** — dev, 0.0.002.
+- **Phase** — Phase 01, Deterministic Simulation and Character Tools, complete. Owner approved High effort.
+- **Implemented** — 60 Hz simulation, fixed-point movement, LMHS logical inputs with a buffer and history, snapshots and checksums, seeded RNG, animation markers, and per-frame collision. Studio authors characters, PNG sprites, animation, and boxes and runs a two-player movement preview.
+- **Compatibility** — Schema 1 opens directly and upgrades to schema 2 on save. Stable IDs and retained extension data survive edits. See [project format](project-format.md).
+- **Architectural decisions** — Simulation owns event timing and collision. The project library shares typed character data with it. SDL translates local input and draws PNG sprites outside the simulation.
+- **Verification** — Windows UCRT64 GCC 15.2 and CMake 4.2.3 built the desktop and headless presets. CTest passed 21 desktop tests and 17 headless tests, including snapshot and replay checks and virtual SDL gamepad input. In Studio, opened a schema 1 project, authored two sprite frames and a hurtbox, walked and jumped in the movement preview, then saved and reopened the data as schema 2. A native Linux environment was unavailable.
+- **Known limitations** — Studio control remaps are session-only. Hit and hurt boxes can be authored and previewed. Combat resolution and standalone Runtime project loading are pending Phase 02.
+- **Pending** — Phase 02 requires High effort and explicit owner approval.
+- **Next steps after approval** — Add moves and attack frame data tied to LMHS, deterministic contact and round resolution, Studio attack and stage authoring, integrated local playtesting, Runtime project loading, and the demonstration project.
