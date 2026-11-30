@@ -1,6 +1,6 @@
 <div align="center">
 
-# FirstFrame.
+<img src="assets/branding/banner.png" alt="FirstFrame" width="100%">
 
 ### A purpose-built 2D fighting game engine.
 
@@ -109,7 +109,7 @@ Licensing has not yet been established.
 
 <div align="center">
 
-**FirstFrame.**
+<img src="assets/branding/logo.png" alt="FirstFrame logo" width="100">
 
 *Make every frame count.*
 
