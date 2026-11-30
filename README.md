@@ -126,6 +126,10 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 
 Build instructions and sample projects will be provided once the project foundation is implemented.
 
+## Support FirstFrame
+
+[Support FirstFrame on Ko-fi](https://ko-fi.com/roseex)
+
 ## License
 
 Licensing has not yet been established.
