@@ -231,6 +231,14 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
         }
     }
     show(*match_, manifest);
+    if (boxes_) {
+        for (std::size_t i = 0; i < match_->state().fighters.size(); ++i) {
+            const auto& actor = match_->state().fighters[i];
+            const auto motion = motion_names[static_cast<std::size_t>(actor.motion)];
+            ImGui::Text("P%zu  %d HP  %s  Frame %llu", i + 1, actor.health, motion.data(),
+                static_cast<unsigned long long>(actor.motion_tick + 1));
+        }
+    }
     if (!event_.empty()) {
         ImGui::TextUnformatted(event_.c_str());
     }

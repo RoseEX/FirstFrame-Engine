@@ -194,3 +194,19 @@ TEST_CASE("Rooftop Relay loads with two fighters, a stage, and all four moves on
         }
     }
 }
+
+TEST_CASE("Rooftop Relay can finish a round by knockout before time expires") {
+    const auto demo = load_project(path_from_utf8(FIRSTFRAME_DEMO_PROJECT));
+    Match match({demo.characters.at(0), demo.characters.at(1)}, {}, 1, demo.stages.at(0));
+    for (unsigned tick = 0; tick < 1400 && match.state().result == RoundResult::Fighting; ++tick) {
+        const auto& actors = match.state().fighters;
+        if (actors[1].x - actors[0].x > Fixed::pixels(60)) {
+            match.step({press(Control::Right), {}});
+        } else {
+            match.step({tick % 2 == 0 ? press(Control::Heavy) : InputFrame{}, {}});
+        }
+    }
+    CHECK(match.state().result == RoundResult::Player1);
+    CHECK(match.state().fighters[1].health == 0);
+    CHECK(match.state().fighters[0].health == demo.characters.at(0).max_health);
+}

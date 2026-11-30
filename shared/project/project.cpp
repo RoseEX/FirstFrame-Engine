@@ -5,6 +5,7 @@
 
 #include <fstream>
 #include <random>
+#include <set>
 #include <stdexcept>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -74,7 +75,19 @@ Json read_document(const fs::path& path) {
     if (!input) {
         throw std::runtime_error("Could not open the project file.");
     }
-    return Json::parse(input);
+    // The normal JSON parser keeps only the last occurrence. Reject ambiguity
+    // before editing so duplicate keys cannot silently lose project data.
+    std::vector<std::set<std::string>> object_keys;
+    return Json::parse(input, [&](int, Json::parse_event_t event, Json& value) {
+        if (event == Json::parse_event_t::object_start) {
+            object_keys.emplace_back();
+        } else if (event == Json::parse_event_t::key && !object_keys.back().insert(value.get<std::string>()).second) {
+            throw std::runtime_error("Duplicate project field: " + value.get<std::string>());
+        } else if (event == Json::parse_event_t::object_end) {
+            object_keys.pop_back();
+        }
+        return true;
+    });
 }
 
 Project decode(const Json& document) {

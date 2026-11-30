@@ -20,8 +20,8 @@ namespace fs = std::filesystem;
 
 struct Options {
     fs::path file;
-    std::size_t first = 0, second = 1, stage = 0;
-    bool smoke = false;
+    std::size_t first = 0, stage = 0;
+    std::optional<std::size_t> second;
 };
 
 std::size_t index(std::string_view value) {
@@ -38,13 +38,17 @@ Options options(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument = argv[i];
         if (argument == "--smoke-test") {
-            out.smoke = true;
+            continue;
         } else if (argument == "--p1" || argument == "--p2" || argument == "--stage") {
             if (++i == argc) {
                 throw std::runtime_error("A selection option needs a number.");
             }
-            auto& destination = argument == "--p1" ? out.first : (argument == "--p2" ? out.second : out.stage);
-            destination = index(argv[i]);
+            const auto selection = index(argv[i]);
+            if (argument == "--p2") {
+                out.second = selection;
+            } else {
+                (argument == "--p1" ? out.first : out.stage) = selection;
+            }
         } else if (argument.starts_with("--") || !out.file.empty()) {
             throw std::runtime_error("Usage: FirstFrameRuntime [project.ffproject] [--p1 1] [--p2 2] [--stage 1]");
         } else {
@@ -66,7 +70,7 @@ Session open(const fs::path& path, const Options& selection) {
     if (project.characters.empty() || project.stages.empty()) {
         throw std::runtime_error("A playable project needs a character and a stage.");
     }
-    const auto second = project.characters.size() == 1 && selection.second == 1 ? 0 : selection.second;
+    const auto second = selection.second.value_or(project.characters.size() == 1 ? 0 : 1);
     if (selection.first >= project.characters.size() || second >= project.characters.size() ||
         selection.stage >= project.stages.size()) {
         throw std::runtime_error("Character or stage selection does not exist in this project.");
@@ -77,10 +81,10 @@ Session open(const fs::path& path, const Options& selection) {
 }
 
 int main(int argc, char** argv) {
-    bool smoke = false;
+    const bool smoke = std::any_of(argv + 1, argv + argc,
+        [](const char* argument) { return std::string_view(argument) == "--smoke-test"; });
     try {
         const auto choice = options(argc, argv);
-        smoke = choice.smoke;
         const std::string title = "FirstFrame Runtime " + std::string(firstframe::version());
         const firstframe::Desktop desktop(title, smoke);
         SDL_SetWindowTitle(desktop.window(), title.c_str());

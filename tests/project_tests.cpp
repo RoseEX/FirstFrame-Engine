@@ -86,6 +86,16 @@ TEST_CASE("The build exposes its FirstFrame version") {
     CHECK(version() == std::string_view{FIRSTFRAME_EXPECTED_VERSION});
 }
 
+TEST_CASE_METHOD(ProjectFixture, "Duplicate JSON fields are rejected without rewriting the manifest") {
+    auto project = create_project(manifest, "Stable");
+    auto document = read();
+    document.insert(document.find('{') + 1, R"("extension":{"repeat":1,"repeat":2},)");
+    std::ofstream(manifest, std::ios::binary) << document;
+    CHECK_THROWS(load_project(manifest));
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == document);
+}
+
 TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their identity and extensions") {
     const auto original = create_project(manifest, "Legacy");
     const auto legacy = std::string(R"({"schemaVersion":1,"id":")") + original.id +

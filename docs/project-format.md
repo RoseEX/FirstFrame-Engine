@@ -12,7 +12,7 @@ Studio creates a UTF-8 JSON file with the extension `.ffproject`. Enter a path i
 }
 ```
 
-The schema version is independent of the engine version. The project ID is a generated stable, 32-character lowercase hexadecimal string. The name is a nonblank single line up to 200 UTF-8 bytes. Studio preserves unknown fields when saving a supported manifest. Unsupported and malformed manifests are protected from overwrite. New projects require a free filename. Saves stage a complete file next to the destination and publish it only after the write succeeds. Edit a manifest from one Studio instance at a time.
+The schema version is independent of the engine version. The project ID is a generated stable, 32-character lowercase hexadecimal string. The name is a nonblank single line up to 200 UTF-8 bytes. Studio preserves unknown fields when saving a supported manifest. Unsupported and malformed manifests, including duplicate fields, are protected from overwrite. New projects require a free filename. Saves stage a complete file next to the destination and publish it only after the write succeeds. Edit a manifest from one Studio instance at a time.
 
 Schema 1 and 2 projects open directly and upgrade to schema 3 on save. The migration keeps project IDs and unknown fields. Legacy characters load with combat slots disabled and existing animation and movement data intact. If a legacy extension uses a newly reserved combat, animation, or stage field, Studio protects the original file and reports the conflict. Keep an earlier copy to open the project in an earlier Studio build.
 

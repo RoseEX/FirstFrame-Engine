@@ -63,11 +63,20 @@ if(FIRSTFRAME_BUILD_DESKTOP)
     target_link_libraries(FirstFrameStudio PRIVATE firstframe_desktop firstframe_imgui firstframe_project)
     add_executable(FirstFrameRuntime runtime/main.cpp)
     target_link_libraries(FirstFrameRuntime PRIVATE firstframe_desktop)
+    if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # GNU ld would otherwise embed a different PE timestamp on every link.
+        foreach(app FirstFrameStudio FirstFrameRuntime)
+            target_link_options(${app} PRIVATE "$<$<CONFIG:Release>:LINKER:--no-insert-timestamp>")
+        endforeach()
+    endif()
 
     if(BUILD_TESTING)
         add_test(NAME studio_launch COMMAND FirstFrameStudio --smoke-test)
         add_test(NAME runtime_launch COMMAND FirstFrameRuntime --smoke-test)
         add_test(NAME runtime_rooftop_relay COMMAND FirstFrameRuntime --smoke-test "${FIRSTFRAME_DEMO_PROJECT}")
+        add_test(NAME runtime_single_character_selection COMMAND "${CMAKE_COMMAND}"
+            "-DRUNTIME=$<TARGET_FILE:FirstFrameRuntime>" "-DDEMO=${FIRSTFRAME_DEMO_PROJECT}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/runtime-selection" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_selection.cmake")
     endif()
 endif()
 

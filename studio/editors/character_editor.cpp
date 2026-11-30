@@ -116,7 +116,11 @@ void CharacterEditor::reset() {
 }
 
 void CharacterEditor::event(const SDL_Event& event) {
-    input_.event(event);
+    const bool gameplay_key = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+        event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    if (!gameplay_key || preview_focused_ || input_.capturing()) {
+        input_.event(event);
+    }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         window_focused_ = false;
         preview_focused_ = false;

@@ -8,6 +8,18 @@ cmake --build --preset desktop
 ctest --preset desktop
 ```
 
+### Windows release-mode verification
+
+From the same toolchain shell, use the Windows-only Release preset.
+
+```powershell
+cmake --preset windows-release
+cmake --build --preset windows-release
+ctest --preset windows-release
+```
+
+The executables are under `build/windows-release/bin`. For a repeat build in the same workspace, use a second empty build directory and the same compiler, linker, CMake, Ninja, and pinned dependency source checkouts. Point both configurations at the same checkouts with CMake's `FETCHCONTENT_SOURCE_DIR_<NAME>` overrides if comparing binary hashes. Compare each executable with `cmake -E sha256sum`. MinGW Release links omit the PE link timestamp.
+
 Launch `build/desktop/bin/FirstFrameStudio.exe` and `build/desktop/bin/FirstFrameRuntime.exe` on Windows. The desktop CTest suite includes a one-frame window and renderer smoke test for each application. Run it in an interactive desktop session.
 
 Play the example in Runtime from the repository root.

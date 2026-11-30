@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.004
+
+- Reject duplicate manifest fields before opening or saving a project.
+- Keep keyboard input in its active Studio context and improve the local match readouts.
+- Distinguish the default solo mirror match from an invalid explicit Runtime selection.
+- Add the Windows Release preset and regressions for round completion, project data, and Runtime selection.
+
 ## 0.0.003
 
 - Added data-driven LMHS combat, blocking, frame windows, health, hitstop, knockback, and round outcomes.
