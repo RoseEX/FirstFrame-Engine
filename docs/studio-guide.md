@@ -2,7 +2,7 @@
 
 1. Create or open a project in **Workspace → Project file**. In the **Characters** tab, choose **New character**, give it a name, and adjust walking speed, jump, and gravity. Speeds are pixels per tick and gravity is pixels per tick squared.
 2. In **Animation & Boxes**, select a motion and add a frame. Import a PNG by entering its path and clicking **Import PNG**. Studio copies it into the project's `assets` folder. A frame can use the full image or a sprite-sheet region. Duplicate a frame to reuse its sprite and edit the next region. Set duration in ticks, the origin relative to the selected region, and an optional frame-entry event marker. Play, pause, or step through the frames. Motions with no authored clip use Idle.
-3. Enable **Draw boxes**, choose a brush, and drag on the canvas. Red is Hit, blue is Hurt, and gold is Push. Use the Collision Boxes controls to move, resize, duplicate, delete, copy, or paste boxes. Coordinates are relative to the actor origin and Y increases upward. Toggle category visibility to inspect overlapping boxes.
+3. Enable **Draw boxes**, choose a brush, and drag on the canvas. Red is Hit, blue is Hurt, gold is Push, and purple is Throw. Use the Collision Boxes controls to move, resize, duplicate, delete, copy, or paste boxes. Coordinates are relative to the actor origin and Y increases upward. Toggle category visibility to inspect overlapping boxes.
 4. Open **Movement Preview**, choose the second character, then select **Start / reset preview**. Use **Pause** and **Step tick** to inspect motion, animation markers, and positions. Restart after character or input policy changes to test the new definitions.
 5. Press Ctrl+S to save the project. **Revert** in the project Inspector restores the last saved authoring data. PNG imports are independent project files and remain available on disk.
 
@@ -20,3 +20,10 @@ Select a character, then open a frame in **Animation & Boxes**. Set **Sprite sca
 4. Save the project. Open the saved manifest in Runtime to play it outside Studio.
 
 To start with a complete original game, enter an unused manifest path under **Project file** and choose **Create demonstration**.
+
+## Author expanded moves
+
+1. In **Attacks**, pick an LMHS slot and choose **Strike**, **Throw**, or **Projectile**. Throws can use a fixed box or frame-authored Throw boxes. A projectile uses the fixed box as its own shape. Set its speed and lifetime, then test it at a distance.
+2. Set **Guard level** for a strike or projectile. Expand **Advanced combat** to set launch, knockdown, counter bonuses, and invulnerability or armor windows. Window start frames are zero-based. Author **Knockdown** and **Wake Up** animations as needed.
+3. For a super, enable the character's meter in **Meter and wake-up**, then set the move's cost and freeze ticks. **Cinematic cue** can schedule a named event on activation or hit. Delay is measured in gameplay ticks, excluding freezes.
+4. Restart **Local Match** to apply edits. Use the collision overlay, meter and frame readouts, and last-event message to inspect the result.

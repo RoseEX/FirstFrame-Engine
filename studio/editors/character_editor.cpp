@@ -12,9 +12,10 @@
 namespace firstframe {
 namespace {
 
-constexpr std::array<const char*, 3> box_names{"Hit", "Hurt", "Push"};
-constexpr std::array<ImU32, 3> box_colors{
-    IM_COL32(240, 83, 86, 255), IM_COL32(92, 176, 255, 255), IM_COL32(241, 189, 74, 255)
+constexpr std::array<const char*, 4> box_names{"Hit", "Hurt", "Push", "Throw"};
+constexpr std::array<ImU32, 4> box_colors{
+    IM_COL32(240, 83, 86, 255), IM_COL32(92, 176, 255, 255), IM_COL32(241, 189, 74, 255),
+    IM_COL32(192, 106, 255, 255)
 };
 
 float pixels(Fixed value) {

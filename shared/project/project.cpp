@@ -92,14 +92,14 @@ Json read_document(const fs::path& path) {
 
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
-    if (!schema.is_number_integer() || (schema != 1 && schema != 2 && schema != project_schema_version)) {
+    if (!schema.is_number_integer() || (schema != 1 && schema != 2 && schema != 3 && schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
     Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}, {}};
     if (schema != 1) {
-        project.characters = read_characters(document.at("characterDefinitions"), schema == project_schema_version);
+        project.characters = read_characters(document.at("characterDefinitions"), schema.get<int>());
     }
-    if (schema == project_schema_version) {
+    if (schema == 3 || schema == project_schema_version) {
         project.stages = read_stages(document.at("stageDefinitions"));
     }
     validate(project);
@@ -224,7 +224,7 @@ void save_project(const fs::path& manifest, const Project& project) {
         throw std::runtime_error("The legacy project has a conflicting characterDefinitions field.");
     }
     const auto previous = document.value("characterDefinitions", Json::array());
-    if (document["schemaVersion"] != project_schema_version) {
+    if (document["schemaVersion"] < 3) {
         if (document.contains("stageDefinitions")) {
             throw std::runtime_error("The legacy project has a conflicting stageDefinitions field.");
         }
@@ -238,6 +238,23 @@ void save_project(const fs::path& manifest, const Project& project) {
             for (std::size_t i = 7; i < motion_names.size(); ++i) {
                 if (character.at("animations").contains(std::string(motion_names[i]))) {
                     throw std::runtime_error("A legacy character has a conflicting combat animation name.");
+                }
+            }
+        }
+    } else if (document["schemaVersion"] == 3) {
+        for (const auto& character : previous) {
+            const auto& combat = character.at("combat");
+            if (combat.contains("advanced")) {
+                throw std::runtime_error("A legacy character already uses the reserved advanced combat field.");
+            }
+            for (const auto action : action_names) {
+                if (combat.at("attacks").at(std::string(action)).contains("advanced")) {
+                    throw std::runtime_error("A legacy attack already uses the reserved advanced combat field.");
+                }
+            }
+            for (std::size_t i = legacy_motion_count; i < motion_names.size(); ++i) {
+                if (character.at("animations").contains(std::string(motion_names[i]))) {
+                    throw std::runtime_error("A legacy character already uses a reserved reaction animation name.");
                 }
             }
         }

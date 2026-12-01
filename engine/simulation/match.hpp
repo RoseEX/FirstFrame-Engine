@@ -11,6 +11,8 @@ namespace firstframe {
 using PlayerInputs = std::array<InputFrame, 2>;
 enum class RoundResult : std::uint8_t { Fighting, Player1, Player2, Draw };
 inline constexpr std::uint8_t no_attack = 255;
+inline constexpr std::size_t max_projectiles = 8;
+inline constexpr std::size_t max_cinematic_cues = 16;
 
 struct FighterState {
     std::uint32_t id = 0;
@@ -23,7 +25,30 @@ struct FighterState {
     std::uint8_t attack_slot = no_attack;
     bool attack_connected = false;
     Fixed knockback;
+    int meter = 0, armor = 0, down = 0, wake = 0;
+    bool attack_fresh = false;
+    void clear_attack() {
+        attack_slot = no_attack;
+        attack_connected = attack_fresh = false;
+        armor = 0;
+    }
     bool operator==(const FighterState&) const = default;
+};
+
+struct ProjectileState {
+    std::uint64_t id = 0;
+    Fixed x, y;
+    std::uint8_t owner = 0, attack_slot = 0;
+    int remaining = 0;
+    bool face_right = false;
+    bool operator==(const ProjectileState&) const = default;
+};
+
+struct ScheduledCue {
+    std::uint64_t id = 0;
+    std::uint64_t due = 0;
+    std::uint8_t owner = 0, attack_slot = 0;
+    bool operator==(const ScheduledCue&) const = default;
 };
 
 struct MatchState {
@@ -33,10 +58,17 @@ struct MatchState {
     std::uint32_t round_ticks = 0;
     int hitstop = 0;
     RoundResult result = RoundResult::Fighting;
+    int super_freeze = 0;
+    std::uint64_t next_projectile_id = 1, next_cue_id = 1;
+    std::array<ProjectileState, max_projectiles> projectiles{};
+    std::array<ScheduledCue, max_cinematic_cues> cues{};
     bool operator==(const MatchState&) const = default;
 };
 
-enum class EventKind { MotionChanged, AnimationMarker, Hit, Blocked, RoundEnded };
+enum class EventKind {
+    MotionChanged, AnimationMarker, Hit, Blocked, RoundEnded,
+    Throw, ThrowClash, CounterHit, Armored, ProjectileSpawned, SuperStarted, CinematicCue
+};
 struct MatchEvent {
     std::uint64_t tick;
     std::uint32_t actor;
@@ -45,11 +77,13 @@ struct MatchEvent {
     std::size_t frame;
     std::string marker;
     int value = 0;
+    std::uint32_t target = 0;
+    std::uint64_t sequence = 0;
     bool operator==(const MatchEvent&) const = default;
 };
 
 struct TickEvents {
-    std::array<MatchEvent, 7> items{};
+    std::array<MatchEvent, max_cinematic_cues + 12> items{};
     std::size_t count = 0;
     std::span<const MatchEvent> entries() const { return {items.data(), count}; }
 };
@@ -67,6 +101,7 @@ public:
     const AnimationFrame* frame(std::size_t player) const;
     const Attack* active_attack(std::size_t player) const;
     std::vector<WorldRect> collision_boxes(std::size_t player, BoxKind kind) const;
+    WorldRect projectile_box(const ProjectileState& projectile) const;
 
     TickEvents step(const PlayerInputs& inputs);
     std::uint32_t next_random();
@@ -76,6 +111,9 @@ public:
     std::uint64_t checksum() const;
 
 private:
+    void schedule_cue(std::size_t player, std::uint8_t slot, CueTrigger trigger);
+    void emit_cues(TickEvents& events);
+    void resolve_contacts(TickEvents& events);
     std::array<Character, 2> characters_;
     InputRules rules_;
     Stage stage_;

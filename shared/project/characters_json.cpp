@@ -11,7 +11,7 @@
 namespace firstframe {
 namespace {
 using Json = nlohmann::json;
-constexpr std::array kinds{"Hit", "Hurt", "Push"};
+constexpr std::array kinds{"Hit", "Hurt", "Push", "Throw"};
 
 int integer(const Json& value, int lower, int upper) {
     if (!value.is_number_integer() ||
@@ -67,7 +67,7 @@ Json rect_json(Rect rect) {
     return Json::array({rect.x, rect.y, rect.width, rect.height});
 }
 
-Animation read_animation(const Json& data) {
+Animation read_animation(const Json& data, bool expanded) {
     Animation animation;
     animation.loop = data.at("loop").get<bool>();
     const auto& frames = data.at("frames");
@@ -88,7 +88,7 @@ Animation read_animation(const Json& data) {
         for (const auto& box : boxes) {
             const auto kind = box.at("kind").get<std::string>();
             const auto found = std::find(kinds.begin(), kinds.end(), kind);
-            if (found == kinds.end()) {
+            if (found == kinds.end() || (!expanded && kind == "Throw")) {
                 throw std::runtime_error("Unknown collision box category.");
             }
             const auto category = static_cast<BoxKind>(found - kinds.begin());
@@ -140,13 +140,68 @@ Json update_animation(const Animation& animation, Json data) {
     return data;
 }
 
-Attack read_attack(const Json& value) {
+template<class Enum, std::size_t N>
+Enum read_choice(const Json& object, const char* field, const std::array<std::string_view, N>& names) {
+    const auto value = object.value(field, std::string(names.front()));
+    const auto found = std::find(names.begin(), names.end(), value);
+    if (found == names.end()) {
+        throw std::runtime_error(std::string("Unknown combat setting: ") + field);
+    }
+    return static_cast<Enum>(found - names.begin());
+}
+
+int setting(const Json& object, const char* field, int fallback, int minimum, int maximum) {
+    return integer(object.value(field, Json(fallback)), minimum, maximum);
+}
+
+AdvancedAttack read_advanced(const Json& data) {
+    AdvancedAttack move;
+    move.kind = read_choice<AttackKind>(data, "kind", attack_kind_names);
+    move.guard = read_choice<GuardLevel>(data, "guard", guard_level_names);
+    move.launch = setting(data, "launch", 0, 0, 64);
+    move.knockdown = setting(data, "knockdown", 0, 0, 600);
+    move.counter_damage = setting(data, "counterDamage", 0, 0, 10000);
+    move.counter_stun = setting(data, "counterStun", 0, 0, 600);
+    move.invulnerable = {setting(data, "invulnerableStart", 0, 0, 1800),
+        setting(data, "invulnerableTicks", 0, 0, 1800)};
+    move.armor = {setting(data, "armorStart", 0, 0, 1800), setting(data, "armorTicks", 0, 0, 1800)};
+    move.armor_hits = setting(data, "armorHits", 0, 0, 64);
+    move.projectile_speed = setting(data, "projectileSpeed", 12, 1, 128);
+    move.projectile_lifetime = setting(data, "projectileLifetime", 60, 1, 1800);
+    move.meter_cost = setting(data, "meterCost", 0, 0, 10000);
+    move.meter_gain = setting(data, "meterGain", 0, 0, 10000);
+    move.super_freeze = setting(data, "superFreeze", 0, 0, 600);
+    const auto cue = data.value("cue", Json::object());
+    move.cue.trigger = read_choice<CueTrigger>(cue, "trigger", cue_trigger_names);
+    move.cue.delay = setting(cue, "delay", 0, 0, 1800);
+    move.cue.name = string_field(cue.value("name", Json("")), 100, move.cue.trigger != CueTrigger::Off);
+    return move;
+}
+
+Json update_advanced(const AdvancedAttack& move, Json data) {
+    data.update(Json{{"kind", attack_kind_names.at(static_cast<std::size_t>(move.kind))},
+        {"guard", guard_level_names.at(static_cast<std::size_t>(move.guard))},
+        {"launch", move.launch}, {"knockdown", move.knockdown},
+        {"counterDamage", move.counter_damage}, {"counterStun", move.counter_stun},
+        {"invulnerableStart", move.invulnerable.start}, {"invulnerableTicks", move.invulnerable.ticks},
+        {"armorStart", move.armor.start}, {"armorTicks", move.armor.ticks}, {"armorHits", move.armor_hits},
+        {"projectileSpeed", move.projectile_speed}, {"projectileLifetime", move.projectile_lifetime},
+        {"meterCost", move.meter_cost}, {"meterGain", move.meter_gain}, {"superFreeze", move.super_freeze}});
+    auto cue = data.value("cue", Json::object());
+    cue.update(Json{{"trigger", cue_trigger_names.at(static_cast<std::size_t>(move.cue.trigger))},
+        {"delay", move.cue.delay}, {"name", move.cue.name}});
+    data["cue"] = std::move(cue);
+    return data;
+}
+
+Attack read_attack(const Json& value, bool expanded) {
     Attack attack;
     attack.enabled = value.at("enabled").get<bool>();
     attack.name = string_field(value.at("name"), 100, true);
     const auto clip = value.at("clip").get<std::string>();
-    const auto found = std::find(motion_names.begin(), motion_names.end(), clip);
-    if (found == motion_names.end()) {
+    const auto end = expanded ? motion_names.end() : motion_names.begin() + legacy_motion_count;
+    const auto found = std::find(motion_names.begin(), end, clip);
+    if (found == end) {
         throw std::runtime_error("Unknown attack animation.");
     }
     attack.clip = static_cast<Motion>(found - motion_names.begin());
@@ -160,11 +215,20 @@ Attack read_attack(const Json& value) {
     attack.knockback = integer(value.at("knockback"), 0, 64);
     attack.frame_hitboxes = value.at("frameHitboxes").get<bool>();
     attack.hitbox = read_rect(value.at("hitbox"), false);
+    if (expanded) {
+        attack.advanced = read_advanced(value.value("advanced", Json::object()));
+    }
     return attack;
 }
 
-void read_combat(Character& character, const Json& combat) {
+void read_combat(Character& character, const Json& combat, bool expanded) {
     character.max_health = integer(combat.at("maxHealth"), 1, 10000);
+    if (expanded) {
+        const auto data = combat.value("advanced", Json::object());
+        character.meter_max = setting(data, "meterMax", 0, 0, 10000);
+        character.meter_start = setting(data, "meterStart", 0, 0, character.meter_max);
+        character.wake_up = setting(data, "wakeUp", 0, 0, 600);
+    }
     const auto& priority = combat.at("priority");
     check_array(priority, 4);
     if (priority.size() != 4) {
@@ -179,12 +243,18 @@ void read_combat(Character& character, const Json& combat) {
             throw std::runtime_error("Attack priority must contain L, M, H, S once each.");
         }
         character.attack_priority[i] = slot;
-        character.attacks[i] = read_attack(combat.at("attacks").at(std::string(action_names[i])));
+        character.attacks[i] = read_attack(combat.at("attacks").at(std::string(action_names[i])), expanded);
     }
 }
 
 Json update_combat(const Character& character, Json data) {
     data["maxHealth"] = character.max_health;
+    if (character.meter_max || character.meter_start || character.wake_up || data.contains("advanced")) {
+        auto advanced = data.value("advanced", Json::object());
+        advanced.update(Json{{"meterMax", character.meter_max}, {"meterStart", character.meter_start},
+            {"wakeUp", character.wake_up}});
+        data["advanced"] = std::move(advanced);
+    }
     auto priority = Json::array();
     auto& attacks = data["attacks"];
     if (attacks.is_null()) {
@@ -200,6 +270,9 @@ Json update_combat(const Character& character, Json data) {
             {"startup", a.startup}, {"active", a.active}, {"recovery", a.recovery}, {"damage", a.damage},
             {"hitstun", a.hitstun}, {"blockstun", a.blockstun}, {"hitstop", a.hitstop},
             {"knockback", a.knockback}, {"frameHitboxes", a.frame_hitboxes}, {"hitbox", rect_json(a.hitbox)}});
+        if (a.advanced != AdvancedAttack{} || value.contains("advanced")) {
+            value["advanced"] = update_advanced(a.advanced, value.value("advanced", Json::object()));
+        }
         attacks[key] = std::move(value);
     }
     data["priority"] = std::move(priority);
@@ -211,7 +284,7 @@ bool valid_object_id(const std::string& id) {
     return id.size() == 32 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
-std::vector<Character> read_characters(const Json& definitions, bool combat) {
+std::vector<Character> read_characters(const Json& definitions, int schema) {
     check_array(definitions, 128);
     std::vector<Character> characters;
     std::set<std::string> ids;
@@ -231,15 +304,15 @@ std::vector<Character> read_characters(const Json& definitions, bool combat) {
         if (!animations.is_object()) {
             throw std::runtime_error("Character animations must be an object.");
         }
-        const auto clip_count = combat ? motion_names.size() : std::size_t{7};
+        const auto clip_count = schema >= 4 ? motion_names.size() : (schema == 3 ? legacy_motion_count : std::size_t{7});
         for (std::size_t i = 0; i < clip_count; ++i) {
             const std::string key(motion_names[i]);
             if (animations.contains(key)) {
-                character.animations[i] = read_animation(animations.at(key));
+                character.animations[i] = read_animation(animations.at(key), schema >= 4);
             }
         }
-        if (combat) {
-            read_combat(character, data.at("combat"));
+        if (schema >= 3) {
+            read_combat(character, data.at("combat"), schema >= 4);
             const auto appearance = data.value("spriteAppearance", Json::object());
             character.sprite_appearance.scale_percent = integer(appearance.value("scalePercent", Json(100)),
                 SpriteAppearance::min_scale, SpriteAppearance::max_scale);

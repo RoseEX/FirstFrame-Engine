@@ -27,7 +27,17 @@ Attack starter_attack(std::size_t slot) {
 
 const Animation& animation_for(const Character& character, Motion motion) {
     const auto& clip = character.animations[static_cast<std::size_t>(motion)];
-    return clip.frames.empty() ? character.animations[0] : clip;
+    if (!clip.frames.empty()) {
+        return clip;
+    }
+    if (motion == Motion::Knockdown || motion == Motion::WakeUp) {
+        const auto fallback = motion == Motion::Knockdown ? Motion::Knockout : Motion::Land;
+        const auto& reaction = character.animations[static_cast<std::size_t>(fallback)];
+        if (!reaction.frames.empty()) {
+            return reaction;
+        }
+    }
+    return character.animations[0];
 }
 
 AnimationSample sample(const Animation& animation, std::uint64_t tick) {

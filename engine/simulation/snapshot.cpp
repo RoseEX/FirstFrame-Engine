@@ -5,9 +5,10 @@
 
 namespace firstframe {
 namespace {
-constexpr std::uint8_t version = 2;
+constexpr std::uint8_t version = 3;
 constexpr std::size_t snapshot_size = 1 + 8 + 4 + 4 + 2 + 1 +
-    2 * (4 + 4 * 4 + 2 + 8 + 2 + 2 + 1 + 1 + 1 + InputState::history_size + 4);
+    2 * (4 + 4 * 4 + 2 + 8 + 2 + 2 + 1 + 1 + 1 + InputState::history_size + 4 + 9) +
+    2 + 8 + 8 + max_projectiles * 21 + max_cinematic_cues * 18;
 
 void write(std::vector<std::uint8_t>& bytes, std::uint64_t value, unsigned width) {
     for (unsigned i = 0; i < width; ++i) {
@@ -59,6 +60,29 @@ std::vector<std::uint8_t> Match::snapshot() const {
         for (auto age : actor.input.action_ages) {
             write(bytes, age, 1);
         }
+        write(bytes, actor.meter, 2);
+        write(bytes, actor.armor, 2);
+        write(bytes, actor.down, 2);
+        write(bytes, actor.wake, 2);
+        write(bytes, actor.attack_fresh, 1);
+    }
+    write(bytes, state_.super_freeze, 2);
+    write(bytes, state_.next_projectile_id, 8);
+    write(bytes, state_.next_cue_id, 8);
+    for (const auto& shot : state_.projectiles) {
+        write(bytes, shot.id, 8);
+        write(bytes, static_cast<std::uint32_t>(shot.x.bits()), 4);
+        write(bytes, static_cast<std::uint32_t>(shot.y.bits()), 4);
+        write(bytes, shot.owner, 1);
+        write(bytes, shot.attack_slot, 1);
+        write(bytes, shot.remaining, 2);
+        write(bytes, shot.face_right, 1);
+    }
+    for (const auto& cue : state_.cues) {
+        write(bytes, cue.id, 8);
+        write(bytes, cue.due, 8);
+        write(bytes, cue.owner, 1);
+        write(bytes, cue.attack_slot, 1);
     }
     return bytes;
 }
@@ -95,11 +119,13 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         const auto connected = reader.read(1);
         const auto count = reader.read(1);
         const auto floor = Fixed::pixels(stage_.ground);
-        if (actor.id != i + 1 || motion > static_cast<unsigned>(Motion::Knockout) || facing > 1 ||
+        if (actor.id != i + 1 || motion >= static_cast<unsigned>(Motion::Count) ||
+            (motion >= static_cast<unsigned>(Motion::AttackL) && motion <= static_cast<unsigned>(Motion::AttackS)) ||
+            facing > 1 ||
             actor.x < Fixed::pixels(stage_.left) || actor.x > Fixed::pixels(stage_.right) ||
             actor.y < floor || actor.y > floor + Fixed::pixels(4096) ||
-            (actor.y == floor && actor.vertical_speed != Fixed{}) || actor.health > characters_[i].max_health ||
-            actor.stun > 600 || connected > 1 || actor.motion_tick > restored.tick ||
+            (actor.y == floor && actor.vertical_speed < Fixed{}) || actor.health > characters_[i].max_health ||
+            actor.stun > 1200 || connected > 1 || actor.motion_tick > restored.tick ||
             count != std::min<std::uint64_t>(restored.tick, InputState::history_size)) {
             return false;
         }
@@ -125,6 +151,81 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
                 return false;
             }
         }
+        actor.meter = static_cast<int>(reader.read(2));
+        actor.armor = static_cast<int>(reader.read(2));
+        actor.down = static_cast<int>(reader.read(2));
+        actor.wake = static_cast<int>(reader.read(2));
+        const auto fresh = reader.read(1);
+        if (fresh > 1 || actor.meter > characters_[i].meter_max || actor.down > 600 ||
+            actor.wake > characters_[i].wake_up ||
+            (actor.attack_slot == no_attack && (actor.armor != 0 || fresh != 0)) ||
+            (actor.attack_slot != no_attack && actor.armor > characters_[i].attacks[actor.attack_slot].advanced.armor_hits) ||
+            (fresh != 0 && (connected != 0 || actor.motion_tick != 0))) {
+            return false;
+        }
+        actor.attack_fresh = fresh != 0;
+    }
+    restored.super_freeze = static_cast<int>(reader.read(2));
+    restored.next_projectile_id = reader.read(8);
+    restored.next_cue_id = reader.read(8);
+    if (restored.super_freeze > 600 || restored.next_projectile_id == 0 || restored.next_cue_id == 0) {
+        return false;
+    }
+    for (auto& shot : restored.projectiles) {
+        shot.id = reader.read(8);
+        shot.x = reader.fixed();
+        shot.y = reader.fixed();
+        shot.owner = static_cast<std::uint8_t>(reader.read(1));
+        shot.attack_slot = static_cast<std::uint8_t>(reader.read(1));
+        shot.remaining = static_cast<int>(reader.read(2));
+        const auto facing = reader.read(1);
+        shot.face_right = facing != 0;
+        if (shot.id == 0) {
+            if (shot != ProjectileState{}) {
+                return false;
+            }
+        } else {
+            if (shot.id >= restored.next_projectile_id || shot.owner >= characters_.size() ||
+                shot.attack_slot >= default_action_priority.size() || facing > 1 || shot.remaining < 1 ||
+                shot.x < Fixed::pixels(stage_.left - 256) || shot.x > Fixed::pixels(stage_.right + 256) ||
+                shot.y != Fixed::pixels(stage_.ground)) {
+                return false;
+            }
+            const auto& attack = characters_[shot.owner].attacks[shot.attack_slot];
+            if (!attack.enabled || attack.advanced.kind != AttackKind::Projectile ||
+                shot.remaining > attack.advanced.projectile_lifetime) {
+                return false;
+            }
+        }
+    }
+    for (auto& cue : restored.cues) {
+        cue.id = reader.read(8);
+        cue.due = reader.read(8);
+        cue.owner = static_cast<std::uint8_t>(reader.read(1));
+        cue.attack_slot = static_cast<std::uint8_t>(reader.read(1));
+        if (cue.id == 0) {
+            if (cue != ScheduledCue{}) {
+                return false;
+            }
+        } else if (cue.id >= restored.next_cue_id || cue.owner >= characters_.size() ||
+            cue.attack_slot >= default_action_priority.size() ||
+            cue.due < restored.round_ticks || cue.due > std::uint64_t(restored.round_ticks) + 1800 ||
+            !characters_[cue.owner].attacks[cue.attack_slot].enabled ||
+            characters_[cue.owner].attacks[cue.attack_slot].advanced.cue.trigger == CueTrigger::Off) {
+            return false;
+        }
+    }
+    // Stable identifiers may not refer to two active entries in the same pool.
+    const auto unique_ids = [](const auto& entries) {
+        for (auto i = entries.begin(); i != entries.end(); ++i) {
+            if (i->id != 0 && std::any_of(entries.begin(), i, [&](const auto& prior) { return prior.id == i->id; })) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!unique_ids(restored.projectiles) || !unique_ids(restored.cues)) {
+        return false;
     }
     state_ = restored;
     return true;

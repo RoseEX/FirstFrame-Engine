@@ -11,7 +11,8 @@ namespace firstframe {
 namespace {
 constexpr SDL_Color light{236, 241, 252, 255};
 constexpr std::array<SDL_Color, 2> teams{{{65, 192, 240, 255}, {255, 143, 92, 255}}};
-constexpr std::array<SDL_Color, 3> indicators{{{255, 76, 80, 255}, {62, 186, 255, 255}, {255, 209, 94, 255}}};
+constexpr std::array<SDL_Color, 4> indicators{{
+    {255, 76, 80, 255}, {62, 186, 255, 255}, {255, 209, 94, 255}, {192, 106, 255, 255}}};
 
 struct TargetScope {
     SDL_Renderer* renderer;
@@ -134,7 +135,8 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
             }
         }
         if (!drawn) {
-            const bool low = actor.motion == Motion::Crouch || actor.motion == Motion::Knockout;
+            const bool low = actor.motion == Motion::Crouch || actor.motion == Motion::Knockout ||
+                actor.motion == Motion::Knockdown;
             fill(renderer_, camera.rect(place_box({-12, 0, 24, low ? 38 : 76},
                 actor.x, actor.y, actor.face_right)), teams[i]);
         }
@@ -154,6 +156,14 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
             const float hp = std::clamp(fraction, 0.0f, 1.0f) * 370;
             fill(renderer_, {i == 0 ? bar_x : bar_x + 370 - hp, 26, hp, 18}, teams[i]);
             text_at(renderer_, bar_x, 51, match.character(i).name.substr(0, 34) + "  " + std::to_string(actor.health));
+            const auto max_meter = match.character(i).meter_max;
+            if (max_meter > 0) {
+                const float meter = 150.0f * actor.meter / max_meter;
+                const float meter_x = i == 0 ? bar_x : bar_x + 220;
+                fill(renderer_, {meter_x, 66, 150, 6}, {14, 21, 33, 255});
+                fill(renderer_, {i == 0 ? meter_x : meter_x + 150 - meter, 66, meter, 6},
+                    {255, 215, 106, 255});
+            }
         }
     }
 
@@ -162,6 +172,19 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
             fill(renderer_, {camera.x(static_cast<float>(bound)), 0, 2, camera.ground_screen}, {223, 185, 110, 255});
         }
     } else {
+        for (const auto& shot : state.projectiles) {
+            if (shot.id != 0) {
+                const auto area = camera.rect(match.projectile_box(shot));
+                fill(renderer_, area, teams[shot.owner]);
+                if (boxes) {
+                    color(renderer_, indicators[0]);
+                    SDL_RenderRect(renderer_, &area);
+                }
+            }
+        }
+        if (state.super_freeze > 0) {
+            text_at(renderer_, width / 2.0f - 44, 104, "SUPER FREEZE");
+        }
         if (stage.round_seconds != 0) {
             const auto used_seconds = state.round_ticks / simulation_hz;
             const auto timer = std::max(0, stage.round_seconds - static_cast<int>(used_seconds));

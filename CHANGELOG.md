@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.006
+
+- Add ground throws, projectiles, high and low guard, counter hits, armor and invulnerability.
+- Add launch, knockdown and wake-up reactions, meter and super freeze.
+- Author expanded moves and timed cinematic cues in Studio and play them in the shared simulation.
+- Upgrade projects to schema 4 on save and cover the new combat state in snapshots and tests.
+
 ## 0.0.005
 
 - Add saved per-character sprite scale and default horizontal flip in Studio and Runtime.

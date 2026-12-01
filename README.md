@@ -102,7 +102,8 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | 01 | Deterministic simulation and character tools | Implemented on `dev` |
 | 02 | Playable combat and game creation | Implemented on `dev` |
 | 0.0.010 | Foundation release | Tentative target |
-| 03–05 | Expanded combat, input commands, combos and Lua | Planned |
+| 03 | [Expanded combat](docs/combat.md) | Implemented on `dev` |
+| 04–05 | Input commands, combos and Lua | Planned |
 | 06 | [Studio refresh](docs/design/phase-06-studio-refresh.md) | Planned |
 | 07 | Advanced character tools | Planned |
 | 08A–08C | Game creation suite, cinematic runtime and Cutscene Editor | Planned |

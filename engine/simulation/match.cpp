@@ -53,7 +53,7 @@ Motion move_actor(FighterState& fighter, const Character& character, InputRules 
     const int horizontal = facing_horizontal(input, fighter.face_right, rules.horizontal);
     const int vertical = axis(input, Control::Down, Control::Up, rules.vertical);
     const auto& move = character.movement;
-    const bool grounded = fighter.y == floor;
+    const bool grounded = fighter.y == floor && fighter.vertical_speed <= zero;
     const bool launch = !locked && grounded && vertical > 0 &&
         fighter.input.pressed().has(Control::Up) && move.jump > zero;
 
@@ -116,19 +116,17 @@ const Animation& current_clip(const Character& character, const FighterState& ac
         ? actor.motion : character.attacks[actor.attack_slot].clip);
 }
 
-void cancel_attack(FighterState& fighter) {
-    fighter.attack_slot = no_attack;
-    fighter.attack_connected = false;
-}
-
 bool start_attack(FighterState& fighter, const Character& character) {
     for (const int slot : character.attack_priority) {
         const auto& attack = character.attacks[slot];
         const auto action = default_action_priority[slot];
-        if (attack.enabled && fighter.input.action_ages[slot] < 6) {
+        if (attack.enabled && fighter.input.action_ages[slot] < 6 && fighter.meter >= attack.advanced.meter_cost) {
             fighter.input.consume(action);
             fighter.attack_slot = static_cast<std::uint8_t>(slot);
             fighter.attack_connected = false;
+            fighter.attack_fresh = true;
+            fighter.armor = attack.advanced.armor_hits;
+            fighter.meter -= attack.advanced.meter_cost;
             fighter.motion_tick = 0;
             set_motion(fighter, Motion::Attacking);
             return true;
@@ -137,10 +135,37 @@ bool start_attack(FighterState& fighter, const Character& character) {
     return false;
 }
 
+bool can_start(const FighterState& fighter, const Character& character, const Stage& stage) {
+    return fighter.stun == 0 && fighter.down == 0 && fighter.wake == 0 &&
+        fighter.y == Fixed::pixels(stage.ground) && fighter.vertical_speed <= zero &&
+        (fighter.attack_slot == no_attack || (!fighter.attack_fresh &&
+            fighter.motion_tick >= static_cast<unsigned>(character.attacks[fighter.attack_slot].length() - 1)));
+}
+
 void advance_fighter(FighterState& fighter, const Character& character, const Stage& stage,
     InputRules rules, bool first_tick) {
+    if (fighter.attack_fresh) {
+        fighter.attack_fresh = false;
+        return;
+    }
     if (!first_tick) {
         advance(fighter.motion_tick);
+    }
+    if (fighter.down > 0) {
+        set_motion(fighter, Motion::Knockdown);
+        const bool grounded = fighter.y == Fixed::pixels(stage.ground) && fighter.vertical_speed <= zero;
+        fighter.x = fighter.x + fighter.knockback;
+        fighter.knockback = fighter.knockback * Fixed::raw(49152);
+        move_actor(fighter, character, rules, stage, true);
+        if (grounded && --fighter.down == 0) {
+            fighter.knockback = {};
+        }
+        return;
+    }
+    if (fighter.wake > 0) {
+        set_motion(fighter, Motion::WakeUp);
+        --fighter.wake;
+        return;
     }
     if (fighter.stun > 0) {
         --fighter.stun;
@@ -156,10 +181,7 @@ void advance_fighter(FighterState& fighter, const Character& character, const St
         if (fighter.motion_tick < static_cast<unsigned>(character.attacks[fighter.attack_slot].length())) {
             return;
         }
-        cancel_attack(fighter);
-    }
-    if (fighter.y == Fixed::pixels(stage.ground) && start_attack(fighter, character)) {
-        return;
+        fighter.clear_attack();
     }
     set_motion(fighter, move_actor(fighter, character, rules, stage, false));
 }
@@ -175,12 +197,6 @@ void emit_animation(TickEvents& events, std::uint64_t tick, const FighterState& 
         events.items[events.count++] = {tick, actor.id, EventKind::AnimationMarker,
             actor.motion, frame.index, clip.frames[frame.index].marker};
     }
-}
-
-bool guard(const FighterState& defender, const Stage& stage, InputRules rules) {
-    return defender.y == Fixed::pixels(stage.ground) && defender.motion != Motion::Attacking &&
-        defender.motion != Motion::Hitstun &&
-        facing_horizontal(defender.input.held(), defender.face_right, rules.horizontal) < 0;
 }
 
 RoundResult resolve_round(const MatchState& state, const std::array<Character, 2>& characters, const Stage& stage) {
@@ -214,6 +230,7 @@ Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_
         fighter.y = Fixed::pixels(stage_.ground);
         fighter.face_right = (i == 0) == (stage_.spawn[0] <= stage_.spawn[1]);
         fighter.health = characters_[i].max_health;
+        fighter.meter = characters_[i].meter_start;
     }
 }
 
@@ -225,7 +242,7 @@ const AnimationFrame* Match::frame(std::size_t player) const {
 
 const Attack* Match::active_attack(std::size_t player) const {
     const auto& fighter = state_.fighters.at(player);
-    if (fighter.attack_slot == no_attack) {
+    if (fighter.attack_slot == no_attack || fighter.attack_fresh) {
         return nullptr;
     }
     const auto& attack = characters_[player].attacks[fighter.attack_slot];
@@ -239,9 +256,10 @@ std::vector<WorldRect> Match::collision_boxes(std::size_t player, BoxKind kind) 
     const auto* animation_frame = frame(player);
     std::vector<WorldRect> result;
     auto add = [&](Rect rect) { result.push_back(place_box(rect, actor.x, actor.y, actor.face_right)); };
-    if (kind == BoxKind::Hit) {
+    if (kind == BoxKind::Hit || kind == BoxKind::Throw) {
         const auto* attack = active_attack(player);
-        if (!attack) {
+        if (!attack || attack->advanced.kind == AttackKind::Projectile ||
+            (kind == BoxKind::Throw) != (attack->advanced.kind == AttackKind::Throw)) {
             return result;
         }
         if (!attack->frame_hitboxes) {
@@ -260,7 +278,7 @@ std::vector<WorldRect> Match::collision_boxes(std::size_t player, BoxKind kind) 
         }
     }
     if (result.empty() && kind == BoxKind::Hurt) {
-        add({-12, 0, 24, actor.motion == Motion::Crouch ? 42 : 80});
+        add({-12, 0, 24, actor.motion == Motion::Knockdown ? 24 : (actor.motion == Motion::Crouch ? 42 : 80)});
     }
     return result;
 }
@@ -270,12 +288,16 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     if (state_.result != RoundResult::Fighting) {
         return events;
     }
-    const bool frozen = state_.hitstop > 0;
+    const bool frozen = state_.hitstop > 0 || state_.super_freeze > 0;
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         state_.fighters[i].input.record(inputs[i], !frozen);
     }
     if (frozen) {
-        --state_.hitstop;
+        if (state_.super_freeze > 0) {
+            --state_.super_freeze;
+        } else {
+            --state_.hitstop;
+        }
         advance(state_.tick);
         return events;
     }
@@ -289,6 +311,29 @@ TickEvents Match::step(const PlayerInputs& inputs) {
         if (actor.attack_slot == no_attack) {
             actor.face_right = (i == 0) == first_is_left;
         }
+        if (can_start(actor, characters_[i], stage_) && start_attack(actor, characters_[i])) {
+            const auto& move = characters_[i].attacks[actor.attack_slot].advanced;
+            schedule_cue(i, actor.attack_slot, CueTrigger::Activation);
+            if (move.super_freeze > 0) {
+                state_.super_freeze = std::max(state_.super_freeze, move.super_freeze);
+                events.items[events.count++] = {state_.tick, actor.id, EventKind::SuperStarted,
+                    actor.motion, 0, {}, move.super_freeze, fighters[1 - i].id};
+            }
+        }
+    }
+    if (state_.super_freeze > 0) {
+        --state_.super_freeze;
+        for (std::size_t i = 0; i < fighters.size(); ++i) {
+            if (previous[i] != fighters[i].motion) {
+                events.items[events.count++] = {state_.tick, fighters[i].id, EventKind::MotionChanged,
+                    fighters[i].motion, 0, {}};
+            }
+        }
+        advance(state_.tick);
+        return events;
+    }
+    for (std::size_t i = 0; i < fighters.size(); ++i) {
+        auto& actor = fighters[i];
         advance_fighter(actor, characters_[i], stage_, rules_, state_.tick == 0);
         bound_actor(actor, frame(i), stage_);
     }
@@ -296,58 +341,17 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     const std::size_t right = 1 - left;
     resolve_push(fighters[left], fighters[right], frame(left), frame(right), stage_);
 
-    struct Contact { const Attack* attack = nullptr; bool blocked = false; bool push_right = false; };
-    std::array<Contact, 2> contacts{};
-    for (std::size_t i = 0; i < fighters.size(); ++i) {
-        const auto* attack = active_attack(i);
-        if (!attack || fighters[i].attack_connected) {
-            continue;
-        }
-        const auto hits = collision_boxes(i, BoxKind::Hit);
-        const auto hurts = collision_boxes(1 - i, BoxKind::Hurt);
-        for (const auto hit : hits) {
-            if (std::ranges::any_of(hurts, [hit](WorldRect hurt) { return overlaps(hit, hurt); })) {
-                contacts[i] = {attack, guard(fighters[1 - i], stage_, rules_), fighters[i].face_right};
-                break;
-            }
-        }
-    }
-    for (std::size_t i = 0; i < fighters.size(); ++i) {
-        if (contacts[i].attack) {
-            fighters[i].attack_connected = true;
-        }
-    }
-    for (std::size_t i = 0; i < fighters.size(); ++i) {
-        const auto& hit = contacts[i];
-        if (!hit.attack) {
-            continue;
-        }
-        auto& defender = fighters[1 - i];
-        const int damage = hit.blocked ? 0 : std::min(defender.health, hit.attack->damage);
-        defender.health -= damage;
-        defender.stun = hit.blocked ? hit.attack->blockstun : hit.attack->hitstun;
-        auto velocity = Fixed::pixels(hit.attack->knockback);
-        if (hit.blocked) {
-            velocity = Fixed::raw(velocity.bits() / 2);
-        }
-        defender.knockback = hit.push_right ? velocity : zero - velocity;
-        cancel_attack(defender);
-        const auto motion = defender.health == 0 ? Motion::Knockout
-            : (hit.blocked ? Motion::Blocking : Motion::Hitstun);
-        set_motion(defender, motion);
-        defender.motion_tick = 0;
-        state_.hitstop = std::max(state_.hitstop, hit.attack->hitstop);
-        events.items[events.count++] = {state_.tick, fighters[i].id,
-            hit.blocked ? EventKind::Blocked : EventKind::Hit, motion, 0, {}, damage};
-    }
+    resolve_contacts(events);
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         emit_animation(events, state_.tick, fighters[i], characters_[i], previous[i] != fighters[i].motion);
     }
+    emit_cues(events);
     if (state_.round_ticks != std::numeric_limits<std::uint32_t>::max()) {
         ++state_.round_ticks;
     }
     state_.result = resolve_round(state_, characters_, stage_);
     if (state_.result != RoundResult::Fighting) {
+        state_.cues = {};
         events.items[events.count++] = {state_.tick, 0, EventKind::RoundEnded,
             Motion::Idle, 0, {}, static_cast<int>(state_.result)};
     }

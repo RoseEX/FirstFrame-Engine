@@ -32,6 +32,64 @@ void integer(const char* label, int& value, int lower, int upper) {
         value = std::clamp(value, lower, upper);
     }
 }
+
+template<class Enum, std::size_t N>
+bool choice(const char* label, Enum& selected, const std::array<std::string_view, N>& names) {
+    bool changed = false;
+    if (ImGui::BeginCombo(label, names[static_cast<std::size_t>(selected)].data())) {
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            if (ImGui::Selectable(names[i].data(), i == static_cast<std::size_t>(selected))) {
+                selected = static_cast<Enum>(i);
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+void advanced_attack(AdvancedAttack& move) {
+    if (!ImGui::CollapsingHeader("Advanced combat")) {
+        return;
+    }
+    integer("Launch speed", move.launch, 0, 64);
+    integer("Knockdown ticks", move.knockdown, 0, 600);
+    integer("Counter damage bonus", move.counter_damage, 0, 10000);
+    integer("Counter hitstun bonus", move.counter_stun, 0, 600);
+    integer("Invulnerability start frame", move.invulnerable.start, 0, 1800);
+    integer("Invulnerability ticks", move.invulnerable.ticks, 0, 1800);
+    integer("Armor start frame", move.armor.start, 0, 1800);
+    integer("Armor ticks", move.armor.ticks, 0, 1800);
+    integer("Armor hits", move.armor_hits, 0, 64);
+    integer("Meter cost", move.meter_cost, 0, 10000);
+    integer("Meter gain on contact", move.meter_gain, 0, 10000);
+    integer("Super freeze ticks", move.super_freeze, 0, 600);
+    ImGui::SeparatorText("Cinematic cue");
+    if (choice("Trigger", move.cue.trigger, cue_trigger_names) && move.cue.trigger != CueTrigger::Off &&
+        move.cue.name.empty()) {
+        move.cue.name = "Cue";
+    }
+    if (move.cue.trigger != CueTrigger::Off) {
+        ImGui::InputText("Cue name", &move.cue.name);
+        integer("Cue delay (gameplay ticks)", move.cue.delay, 0, 1800);
+    }
+}
+
+std::string event_message(const MatchEvent& event) {
+    const auto actor = "P" + std::to_string(event.actor);
+    switch (event.kind) {
+    case EventKind::Hit: return actor + " landed " + std::to_string(event.value) + " damage.";
+    case EventKind::Blocked: return actor + "'s attack was blocked.";
+    case EventKind::Throw: return actor + " threw the opponent.";
+    case EventKind::ThrowClash: return "The throws clashed.";
+    case EventKind::CounterHit: return actor + " landed a counter hit for " + std::to_string(event.value) + " damage.";
+    case EventKind::Armored: return "P" + std::to_string(event.target) + " armored through the hit.";
+    case EventKind::ProjectileSpawned: return actor + " launched a projectile.";
+    case EventKind::SuperStarted: return actor + " triggered a super freeze.";
+    case EventKind::CinematicCue: return actor + " fired cinematic cue " + event.marker + ".";
+    default: return {};
+    }
+}
 }
 
 void CombatEditor::reset() {
@@ -48,6 +106,12 @@ void CombatEditor::reset() {
 void CombatEditor::attacks(Character& character) {
     ImGui::TextUnformatted(character.name.c_str());
     integer("Maximum health", character.max_health, 1, 10000);
+    if (ImGui::CollapsingHeader("Meter and wake-up")) {
+        integer("Maximum meter", character.meter_max, 0, 10000);
+        character.meter_start = std::min(character.meter_start, character.meter_max);
+        integer("Starting meter", character.meter_start, 0, character.meter_max);
+        integer("Invulnerable wake-up ticks", character.wake_up, 0, 600);
+    }
     if (ImGui::Button("Fill unassigned slots with starter attacks")) {
         for (std::size_t i = 0; i < character.attacks.size(); ++i) {
             if (!character.attacks[i].enabled && character.attacks[i] == Attack{}) {
@@ -88,6 +152,15 @@ void CombatEditor::attacks(Character& character) {
     auto& attack = character.attacks[attack_];
     ImGui::Checkbox("Enabled", &attack.enabled);
     ImGui::InputText("Attack name", &attack.name);
+    choice("Attack type", attack.advanced.kind, attack_kind_names);
+    const bool projectile = attack.advanced.kind == AttackKind::Projectile;
+    if (attack.advanced.kind != AttackKind::Throw) {
+        choice("Guard level", attack.advanced.guard, guard_level_names);
+    }
+    if (projectile) {
+        integer("Projectile speed", attack.advanced.projectile_speed, 1, 128);
+        integer("Projectile lifetime", attack.advanced.projectile_lifetime, 1, 1800);
+    }
     if (ImGui::BeginCombo("Animation", motion_names[static_cast<std::size_t>(attack.clip)].data())) {
         for (std::size_t i = 0; i < motion_names.size(); ++i) {
             if (ImGui::Selectable(motion_names[i].data(), static_cast<std::size_t>(attack.clip) == i)) {
@@ -105,9 +178,12 @@ void CombatEditor::attacks(Character& character) {
     integer("Blockstun", attack.blockstun, 0, 600);
     integer("Hitstop", attack.hitstop, 0, 600);
     integer("Knockback", attack.knockback, 0, 64);
-    ImGui::Checkbox("Use hitboxes from animation frames", &attack.frame_hitboxes);
-    if (attack.frame_hitboxes) {
-        ImGui::TextWrapped("Draw Hit boxes in Animation & Boxes for this attack's animation.");
+    if (!projectile) {
+        ImGui::Checkbox("Use hitboxes from animation frames", &attack.frame_hitboxes);
+    }
+    if (attack.frame_hitboxes && !projectile) {
+        const char* category = attack.advanced.kind == AttackKind::Throw ? "Throw" : "Hit";
+        ImGui::TextWrapped("Draw %s boxes in Animation & Boxes for this attack's animation.", category);
     } else {
         int box[] = {attack.hitbox.x, attack.hitbox.y, attack.hitbox.width, attack.hitbox.height};
         if (ImGui::InputInt4("Hitbox X / Y / W / H", box)) {
@@ -115,6 +191,7 @@ void CombatEditor::attacks(Character& character) {
                 std::clamp(box[2], 1, 4096), std::clamp(box[3], 1, 4096)};
         }
     }
+    advanced_attack(attack.advanced);
 }
 
 void CombatEditor::stages(Project& project, const std::filesystem::path& manifest) {
@@ -224,9 +301,9 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
     for (unsigned i = 0; i < steps; ++i) {
         const auto events = match_->step(input.take());
         for (const auto& entry : events.entries()) {
-            if (entry.kind == EventKind::Hit || entry.kind == EventKind::Blocked) {
-                event_ = "P" + std::to_string(entry.actor) +
-                    (entry.kind == EventKind::Hit ? " landed " + std::to_string(entry.value) + " damage." : " was blocked.");
+            auto message = event_message(entry);
+            if (!message.empty()) {
+                event_ = std::move(message);
             }
         }
     }
@@ -235,7 +312,7 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
         for (std::size_t i = 0; i < match_->state().fighters.size(); ++i) {
             const auto& actor = match_->state().fighters[i];
             const auto motion = motion_names[static_cast<std::size_t>(actor.motion)];
-            ImGui::Text("P%zu  %d HP  %s  Frame %llu", i + 1, actor.health, motion.data(),
+            ImGui::Text("P%zu  %d HP  %d meter  %s  Frame %llu", i + 1, actor.health, actor.meter, motion.data(),
                 static_cast<unsigned long long>(actor.motion_tick + 1));
         }
     }

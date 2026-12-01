@@ -73,7 +73,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":4})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":5})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -109,7 +109,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their i
     project.characters.push_back(character);
     save_project(manifest, project);
     CHECK(load_project(manifest) == project);
-    CHECK(read().find("\"schemaVersion\": 3") != std::string::npos);
+    CHECK(read().find("\"schemaVersion\": 4") != std::string::npos);
     CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
 }
 
@@ -210,5 +210,48 @@ TEST_CASE_METHOD(ProjectFixture, "Sprite scale and default flip persist and reje
     const auto valid = read();
     project.characters[0].sprite_appearance.scale_percent = 0;
     CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == valid);
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Schema 3 keeps original combat and upgrades expanded settings on save") {
+    fs::copy_file(path_from_utf8(FIRSTFRAME_DEMO_PROJECT), manifest);
+    const auto original = load_project(manifest);
+    REQUIRE(original.characters.size() == 2);
+    CHECK(original.characters[0].attacks[0].advanced == AdvancedAttack{});
+    CHECK(original.characters[0].meter_max == 0);
+    const auto legacy_bytes = read();
+    CHECK(legacy_bytes.find("\"schemaVersion\": 3") != std::string::npos);
+
+    auto modified = original;
+    auto& character = modified.characters[0];
+    character.meter_max = 100;
+    character.meter_start = 50;
+    character.wake_up = 4;
+    AnimationFrame reaction;
+    reaction.id = new_object_id();
+    reaction.boxes.push_back({new_object_id(), BoxKind::Throw, {2, 0, 40, 20}});
+    character.animations[static_cast<std::size_t>(Motion::WakeUp)].frames.push_back(reaction);
+    auto& move = character.attacks[0].advanced;
+    move.kind = AttackKind::Projectile;
+    move.guard = GuardLevel::Low;
+    move.launch = 10;
+    move.knockdown = 3;
+    move.counter_damage = 5;
+    move.counter_stun = 7;
+    move.armor = {1, 2};
+    move.armor_hits = 2;
+    move.invulnerable = {0, 1};
+    move.projectile_speed = 16;
+    move.projectile_lifetime = 25;
+    move.meter_cost = 40;
+    move.meter_gain = 6;
+    move.super_freeze = 9;
+    move.cue = {CueTrigger::Hit, 8, "Knockdown"};
+    save_project(manifest, modified);
+    CHECK(load_project(manifest) == modified);
+    const auto valid = read();
+    CHECK(valid.find("\"schemaVersion\": 4") != std::string::npos);
+    move.projectile_speed = 0;
+    CHECK_THROWS(save_project(manifest, modified));
     CHECK(read() == valid);
 }

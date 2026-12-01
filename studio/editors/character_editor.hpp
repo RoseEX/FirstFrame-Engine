@@ -36,7 +36,7 @@ private:
     float zoom_ = 1.0f;
     bool playing_ = false, drawing_ = false, show_boxes_ = true;
     bool preview_focused_ = false, match_paused_ = false, window_focused_ = true;
-    std::array<bool, 3> visible_boxes_{true, true, true};
+    std::array<bool, 4> visible_boxes_{true, true, true, true};
     BoxKind draw_kind_ = BoxKind::Hurt;
     InputRules rules_{};
 };
