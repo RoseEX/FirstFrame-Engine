@@ -3,6 +3,7 @@
 #include "core/tick_clock.hpp"
 #include "simulation/input.hpp"
 #include "simulation/stage.hpp"
+#include "simulation/tag_team.hpp"
 
 #include <array>
 #include <optional>
@@ -66,6 +67,24 @@ struct ScheduledCue {
     bool operator==(const ScheduledCue&) const = default;
 };
 
+struct ReserveFighter {
+    int health = 0;
+    ScriptState script;
+    GameplayState gameplay;
+    bool operator==(const ReserveFighter&) const = default;
+};
+
+struct TeamState {
+    std::array<ReserveFighter, max_team_members> bench;
+    std::uint64_t arrival_tick = 0;
+    std::uint16_t cooldown = 0;
+    std::uint8_t active = 0;
+    bool tag_held = false;
+    bool operator==(const TeamState&) const = default;
+};
+
+using ReserveLineups = std::array<std::vector<Character>, 2>;
+
 struct MatchState {
     std::uint64_t tick = 0;
     std::uint32_t rng = 1;
@@ -77,13 +96,14 @@ struct MatchState {
     std::uint64_t next_projectile_id = 1, next_cue_id = 1;
     std::array<ProjectileState, max_projectiles> projectiles{};
     std::array<ScheduledCue, max_cinematic_cues> cues{};
+    std::array<TeamState, 2> teams{};
     bool operator==(const MatchState&) const = default;
 };
 
 enum class EventKind {
     MotionChanged, AnimationMarker, Hit, Blocked, RoundEnded,
     Throw, ThrowClash, CounterHit, Armored, ProjectileSpawned, SuperStarted, CinematicCue,
-    CommandMatched, AttackCanceled, ScriptFault
+    CommandMatched, AttackCanceled, ScriptFault, Tagged
 };
 struct MatchEvent {
     std::uint64_t tick;
@@ -99,7 +119,7 @@ struct MatchEvent {
 };
 
 struct TickEvents {
-    std::array<MatchEvent, max_cinematic_cues + 20> items{};
+    std::array<MatchEvent, max_cinematic_cues + 22> items{};
     std::size_t count = 0;
     std::span<const MatchEvent> entries() const { return {items.data(), count}; }
 };
@@ -115,9 +135,16 @@ public:
     static constexpr int stage_right = 480;
 
     explicit Match(std::array<Character, 2> characters, InputRules rules = {}, std::uint32_t seed = 1,
-        Stage stage = {}, InputLayout layout = {}, unsigned tick_rate = simulation_hz);
+        Stage stage = {}, InputLayout layout = {}, unsigned tick_rate = simulation_hz,
+        TagRules tag = {}, ReserveLineups reserves = {});
     const MatchState& state() const { return state_; }
-    const Character& character(std::size_t player) const { return characters_.at(player); }
+    const Character& character(std::size_t player) const { return team_character(player, state_.teams.at(player).active); }
+    const Character& team_character(std::size_t player, std::size_t member) const;
+    std::size_t team_size() const { return tag_.enabled ? static_cast<std::size_t>(tag_.size) : 1; }
+    const TagRules& tag_rules() const { return tag_; }
+    int member_health(std::size_t player, std::size_t member) const;
+    int meter_max(std::size_t player) const { return meter_max_.at(player); }
+    bool tag_ready(std::size_t player) const;
     const Stage& stage() const { return stage_; }
     const InputLayout& layout() const { return layout_; }
     unsigned tick_rate() const { return tick_rate_; }
@@ -139,8 +166,14 @@ private:
     void queue_cue(std::size_t player, MoveIndex slot, int delay, ScriptName name = {});
     void emit_cues(TickEvents& events);
     void resolve_contacts(TickEvents& events);
+    bool tag_in(std::size_t player, bool knockout, TickEvents& events);
+    RoundResult tag_round_result() const;
     ScriptResult run_character_script(std::size_t player, ScriptEvent event, TickEvents& events, std::string_view cue = {});
     std::array<Character, 2> characters_;
+    ReserveLineups reserves_;
+    TagRules tag_;
+    std::optional<Control> tag_control_;
+    std::array<int, 2> meter_max_{};
     InputRules rules_;
     Stage stage_;
     InputLayout layout_;

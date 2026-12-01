@@ -37,7 +37,8 @@ if(FIRSTFRAME_ENABLE_LUA)
     target_link_libraries(firstframe_simulation PRIVATE firstframe_lua)
 endif()
 
-add_library(firstframe_project STATIC shared/project/project.cpp shared/project/characters_json.cpp)
+add_library(firstframe_project STATIC shared/project/project.cpp shared/project/characters_json.cpp
+    shared/project/standards.cpp)
 target_include_directories(firstframe_project PUBLIC shared)
 target_link_libraries(firstframe_project PUBLIC firstframe_simulation PRIVATE nlohmann_json::nlohmann_json)
 
@@ -65,13 +66,17 @@ if(FIRSTFRAME_BUILD_DESKTOP)
     target_include_directories(firstframe_imgui PUBLIC ${imgui_SOURCE_DIR})
     target_link_libraries(firstframe_imgui PUBLIC SDL3::SDL3)
 
-    add_executable(FirstFrameStudio studio/application/main.cpp studio/editors/character_editor.cpp
-        studio/editors/combat_editor.cpp studio/project/demo.cpp)
+    add_executable(FirstFrameStudio studio/application/main.cpp studio/application/studio_ui.cpp studio/editors/character_editor.cpp
+        studio/editors/combat_editor.cpp studio/editors/standards_editor.cpp studio/project/demo.cpp)
     target_include_directories(FirstFrameStudio PRIVATE studio)
     target_link_libraries(FirstFrameStudio PRIVATE firstframe_desktop firstframe_imgui firstframe_project)
     add_executable(FirstFrameRuntime runtime/main.cpp)
     target_link_libraries(FirstFrameRuntime PRIVATE firstframe_desktop)
     add_dependencies(FirstFrameStudio FirstFrameRuntime)
+    add_custom_command(TARGET FirstFrameStudio POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/branding/logo.png" "$<TARGET_FILE_DIR:FirstFrameStudio>/FirstFrameLogo.png"
+        VERBATIM)
     if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         # GNU ld would otherwise embed a different PE timestamp on every link.
         foreach(app FirstFrameStudio FirstFrameRuntime)

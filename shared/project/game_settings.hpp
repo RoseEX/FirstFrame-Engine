@@ -1,6 +1,7 @@
 #pragma once
 #include "core/tick_clock.hpp"
 #include "simulation/stage.hpp"
+#include "simulation/tag_team.hpp"
 #include <array>
 #include <string>
 #include <string_view>
@@ -33,6 +34,7 @@ struct GameSettings {
     std::vector<std::string> roster, stages;
     int music_volume = 70, effects_volume = 85;
     std::string hit_sound, block_sound;
+    TagRules tag;
     bool operator==(const GameSettings&) const = default;
     Stage match_stage(Stage stage) const {
         if (round_seconds >= 0) stage.round_seconds = round_seconds;

@@ -106,8 +106,10 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | 04 | [Input commands, combos and cancels](docs/combat.md#commands-and-cancels) | Implemented on `dev` |
 | 05 | [Optional Lua gameplay scripting](docs/scripting.md) | Implemented on `dev` |
 | 06 | [Studio refresh](docs/studio-guide.md) | Implemented on `dev` |
-| 07 | Advanced character tools | Planned |
-| 08A–08C | Game creation suite, cinematic runtime and Cutscene Editor | Planned |
+| 06B | [Studio UX, accessibility and developer experience](docs/studio-guide.md#review-authoring-changes) | In review |
+| 07 | [Advanced Character & Gameplay Customization](docs/studio-guide.md#customize-a-games-combat-layout) | Implemented on `dev` |
+| 08A | [Project Settings, stage presentation and playable export](docs/studio-guide.md#configure-and-export-a-game) | Implemented on `dev` |
+| 08B–08C | Cinematic runtime and Cutscene Editor | Planned |
 | 09 | Game modes, AI and replays | Planned |
 | 10A–10I | Dedicated servers, rollback, online services and administration | Planned |
 | 11 | Distribution and export tools | Planned |

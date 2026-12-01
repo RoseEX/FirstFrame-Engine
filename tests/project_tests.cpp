@@ -58,6 +58,26 @@ TEST_CASE_METHOD(ProjectFixture, "Saving preserves unknown schema fields") {
     CHECK(load_project(manifest).name == "Updated");
 }
 
+TEST_CASE_METHOD(ProjectFixture, "Asset folders persist nested membership through renames") {
+    auto project = create_project(manifest, "Library");
+    const auto root_folder = new_object_id();
+    const auto child = new_object_id();
+    project.asset_folders[root_folder] = {"Characters", {}};
+    project.asset_folders[child] = {"Idle", root_folder};
+    project.asset_locations["assets/idle.png"] = child;
+    save_project(manifest, project);
+    auto reopened = load_project(manifest);
+    REQUIRE(reopened == project);
+    reopened.asset_folders.at(root_folder).name = "Fighters";
+    save_project(manifest, reopened);
+    CHECK(load_project(manifest).asset_locations.at("assets/idle.png") == child);
+    CHECK(load_project(manifest).asset_folders.at(child).parent == root_folder);
+    const auto saved = read();
+    reopened.asset_folders.at(root_folder).parent = child;
+    CHECK_THROWS(save_project(manifest, reopened));
+    CHECK(read() == saved);
+}
+
 TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing project") {
     auto project = create_project(manifest, "Original");
     const auto original = read();
@@ -74,7 +94,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":9})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":12})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -90,7 +110,7 @@ TEST_CASE("The build exposes its FirstFrame version") {
 TEST_CASE_METHOD(ProjectFixture, "Game settings migrate, round-trip and protect unknown presentation fields") {
     auto project = create_project(manifest, "Game settings");
     auto document = read();
-    const std::string version_field = "\"schemaVersion\": 8";
+    const std::string version_field = "\"schemaVersion\": 11";
     REQUIRE(document.find(version_field) != document.npos);
     document.replace(document.find(version_field), version_field.size(), "\"schemaVersion\": 7");
     std::ofstream(manifest) << document;
@@ -112,9 +132,13 @@ TEST_CASE_METHOD(ProjectFixture, "Game settings migrate, round-trip and protect 
     project.game.roster = {project.characters[0].id};
     project.game.stages = {stage.id};
     project.game.hit_sound = "assets/hit.wav";
+    project.game.tag.enabled = true;
+    project.game.tag.size = 3;
+    project.game.tag.cooldown = 90;
     save_project(manifest, project);
     CHECK(project.game.display.logical_width() == 720);
     CHECK(load_project(manifest) == project);
+    CHECK(find_action(match_layout(project), built_in_tag_action).has_value());
     document = read();
     const auto display = document.find('{', document.find("\"display\""));
     REQUIRE(display != document.npos);
@@ -160,6 +184,39 @@ TEST_CASE_METHOD(ProjectFixture, "Playable export copies the saved game and refe
     CHECK(fs::is_regular_file(destination / stage.music));
     CHECK_FALSE(fs::exists(destination / "assets/unreferenced.png"));
     CHECK_THROWS(export_game(manifest, runtime, destination));
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Project standards preserve overrides and supply the effective match definitions") {
+    auto project = create_project(manifest, "Defaults");
+    firstframe::Character lead, rival;
+    lead.id = new_object_id();
+    lead.max_health = 900;
+    rival.id = new_object_id();
+    rival.max_health = 750;
+    project.characters = {lead, rival};
+    Stage stage, other;
+    stage.id = new_object_id();
+    other.id = new_object_id();
+    other.round_seconds = 42;
+    project.stages = {stage, other};
+    project.standards.character.health = 1400;
+    project.standards.stage.round_seconds = 80;
+    set_standard_links(project.standards.character_links, lead.id, standard_bit(CharacterStandard::Health));
+    set_standard_links(project.standards.stage_links, stage.id, standard_bit(StageStandard::RoundTime));
+    save_project(manifest, project);
+    auto loaded = load_project(manifest);
+    REQUIRE(loaded == project);
+    TeamSelection roster{};
+    roster[1][0] = 1;
+    const auto match = project_match(loaded, roster, 0);
+    CHECK(match.state().fighters[0].health == 1400);
+    CHECK(match.state().fighters[1].health == 750);
+    CHECK(match.stage().round_seconds == 80);
+    CHECK(project_match(loaded, roster, 1).stage().round_seconds == 42);
+    loaded.standards.character.health = 1200;
+    CHECK(project_match(loaded, roster, 0).state().fighters[0].health == 1200);
+    CHECK(loaded.characters[0].max_health == 900);
+    CHECK(loaded.standards.resolve(other).round_seconds == 42);
 }
 
 TEST_CASE_METHOD(ProjectFixture, "Custom gameplay action, attack, movement and state references survive saving") {
@@ -273,7 +330,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their i
     project.characters.push_back(character);
     save_project(manifest, project);
     CHECK(load_project(manifest) == project);
-    CHECK(read().find("\"schemaVersion\": 8") != std::string::npos);
+    CHECK(read().find("\"schemaVersion\": 11") != std::string::npos);
     CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
 }
 
@@ -414,7 +471,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 3 keeps original combat and upgrades ex
     save_project(manifest, modified);
     CHECK(load_project(manifest) == modified);
     const auto valid = read();
-    CHECK(valid.find("\"schemaVersion\": 8") != std::string::npos);
+    CHECK(valid.find("\"schemaVersion\": 11") != std::string::npos);
     move.projectile_speed = 0;
     CHECK_THROWS(save_project(manifest, modified));
     CHECK(read() == valid);
@@ -429,10 +486,10 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 4 preserves expanded combat and migrate
     project.characters.push_back(character);
     save_project(manifest, project);
     auto legacy = read();
-    constexpr std::string_view current = "\"schemaVersion\": 8";
+    constexpr std::string_view current = "\"schemaVersion\": 11";
     const auto version_position = legacy.find(current);
     REQUIRE(version_position != std::string::npos);
-    legacy[version_position + current.size() - 1] = '4';
+    legacy.replace(version_position, current.size(), "\"schemaVersion\": 4");
     std::ofstream(manifest, std::ios::binary) << legacy;
     REQUIRE(load_project(manifest) == project);
 
@@ -485,11 +542,11 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 5 migrates to optional Lua scripts whil
     character.id = new_object_id();
     project.characters.push_back(character);
     save_project(manifest, project);
-    constexpr std::string_view current = "\"schemaVersion\": 8";
+    constexpr std::string_view current = "\"schemaVersion\": 11";
     auto legacy = read();
     const auto position = legacy.find(current);
     REQUIRE(position != std::string::npos);
-    legacy[position + current.size() - 1] = '5';
+    legacy.replace(position, current.size(), "\"schemaVersion\": 5");
     std::ofstream(manifest, std::ios::binary) << legacy;
     REQUIRE(load_project(manifest) == project);
 

@@ -9,6 +9,7 @@ namespace {
 constexpr std::uint8_t version = 5;
 constexpr std::uint8_t extended_version = 6;
 constexpr std::uint8_t custom_rate_version = 7, custom_rate_extended_version = 8;
+constexpr std::uint8_t tag_version = 9;
 constexpr std::size_t extended_base = 8 + (3 + 7 * InputState::history_size + action_capacity - 4) * 2 +
     3 * (max_projectiles + max_cinematic_cues);
 constexpr std::size_t script_attack_size = 6;
@@ -37,8 +38,8 @@ std::uint64_t catalog_signature(const Match& match) {
         add({});
         for (const auto& item : items) add(item.id);
     };
-    for (std::size_t i = 0; i < 2; ++i) {
-        const auto& character = match.character(i);
+    if (match.tag_rules().enabled) add(match.tag_rules().action);
+    const auto add_character = [&](const Character& character) {
         add(character.id);
         add_ids(character.attacks);
         add_ids(character.commands);
@@ -50,7 +51,10 @@ std::uint64_t catalog_signature(const Match& match) {
         for (const auto& animation : animations) animation_ids.push_back(animation.id);
         std::ranges::sort(animation_ids);
         for (const auto id : animation_ids) add(id);
-    }
+    };
+    for (std::size_t player = 0; player < 2; ++player)
+        for (std::size_t member = 0; member < match.team_size(); ++member)
+            add_character(match.team_character(player, member));
     return value;
 }
 constexpr std::size_t snapshot_size = 1 + 8 + 4 + 4 + 2 + 1 +
@@ -67,8 +71,13 @@ void write(std::vector<std::uint8_t>& bytes, std::uint64_t value, unsigned width
 
 struct Reader {
     std::span<const std::uint8_t> bytes;
+    bool valid = true;
 
     std::uint64_t read(unsigned width) {
+        if (width > bytes.size()) {
+            valid = false;
+            return 0;
+        }
         std::uint64_t value = 0;
         for (unsigned i = 0; i < width; ++i) {
             value |= std::uint64_t(bytes[i]) << (i * 8);
@@ -157,6 +166,42 @@ bool read_script_attack(Reader& reader, std::optional<ScriptAttack>& attack) {
     }
     return true;
 }
+
+void write_reserve(std::vector<std::uint8_t>& bytes, const ReserveFighter& fighter) {
+    write(bytes, fighter.health, 2);
+    write_script(bytes, fighter.script);
+    write(bytes, fighter.gameplay.state, 4);
+    write(bytes, fighter.gameplay.state_age, 4);
+    for (auto value : fighter.gameplay.resources) write(bytes, value, 2);
+    for (const auto& usage : fighter.gameplay.usage) {
+        write(bytes, usage.cooldown, 2);
+        write(bytes, usage.spent, 2);
+    }
+}
+
+bool read_reserve(Reader& reader, ReserveFighter& fighter, const Character& character, std::uint64_t tick) {
+    fighter.health = static_cast<int>(reader.read(2));
+    if (fighter.health > character.max_health || !read_script(reader, fighter.script, tick) ||
+        (!character.script.enabled && fighter.script != ScriptState{})) return false;
+    auto& gameplay = fighter.gameplay;
+    gameplay.state = static_cast<MoveIndex>(reader.read(4));
+    gameplay.state_age = static_cast<std::uint32_t>(reader.read(4));
+    const auto& definition = character.gameplay;
+    if ((gameplay.state == no_attack ? gameplay.state_age != 0 : gameplay.state >= definition.states.size()) ||
+        gameplay.state_age > tick) return false;
+    for (const auto& resource : definition.resources) {
+        const auto value = reader.read(2);
+        if (value > static_cast<unsigned>(resource.maximum)) return false;
+        gameplay.resources.push_back(static_cast<std::uint16_t>(value));
+    }
+    for (const auto& ability : definition.abilities) {
+        const auto cooldown = reader.read(2), spent = reader.read(2);
+        if (cooldown > static_cast<unsigned>(ability.cooldown) || spent > static_cast<unsigned>(ability.uses))
+            return false;
+        gameplay.usage.push_back({static_cast<std::uint16_t>(cooldown), static_cast<std::uint16_t>(spent)});
+    }
+    return reader.valid;
+}
 }
 
 std::vector<std::uint8_t> Match::snapshot() const {
@@ -165,17 +210,32 @@ std::vector<std::uint8_t> Match::snapshot() const {
     const unsigned input_width = extended_ ? 8 : 1;
     const std::size_t action_count = extended_ ? action_capacity : 4;
     bytes.reserve(snapshot_size + (extended_ ? extended_base +
-        custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0) +
+        custom_state_size(character(0)) + custom_state_size(character(1)) : 0) +
         (tick_rate_ == simulation_hz ? 0 : 2));
-    write(bytes, tick_rate_ == simulation_hz ? (extended_ ? extended_version : version) :
+    write(bytes, tag_.enabled ? tag_version : tick_rate_ == simulation_hz ? (extended_ ? extended_version : version) :
         (extended_ ? custom_rate_extended_version : custom_rate_version), 1);
-    if (tick_rate_ != simulation_hz) write(bytes, tick_rate_, 2);
+    if (tag_.enabled || tick_rate_ != simulation_hz) write(bytes, tick_rate_, 2);
+    if (tag_.enabled) {
+        write(bytes, team_size(), 1);
+        write(bytes, tag_.cooldown, 2);
+        write(bytes, tag_.manual | (tag_.replace_on_ko << 1), 1);
+    }
     if (extended_) write(bytes, catalog_signature(*this), 8);
     write(bytes, state_.tick, 8);
     write(bytes, state_.rng, 4);
     write(bytes, state_.round_ticks, 4);
     write(bytes, state_.hitstop, 2);
     write(bytes, static_cast<std::uint8_t>(state_.result), 1);
+    if (tag_.enabled) {
+        for (const auto& team : state_.teams) {
+            write(bytes, team.active, 1);
+            write(bytes, team.cooldown, 2);
+            write(bytes, team.arrival_tick, 8);
+            write(bytes, team.tag_held, 1);
+            for (std::size_t member = 0; member < team_size(); ++member)
+                if (member != team.active) write_reserve(bytes, team.bench[member]);
+        }
+    }
     for (const auto& actor : state_.fighters) {
         write(bytes, actor.id, 4);
         for (const auto fixed : {actor.x, actor.y, actor.vertical_speed, actor.knockback}) {
@@ -262,13 +322,15 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
     const auto size = snapshot_size + (extended_ ? extended_base +
         custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0) +
         (tick_rate_ == simulation_hz ? 0 : 2);
-    const auto expected = tick_rate_ == simulation_hz ? (extended_ ? extended_version : version) :
+    const auto expected = tag_.enabled ? tag_version : tick_rate_ == simulation_hz ? (extended_ ? extended_version : version) :
         (extended_ ? custom_rate_extended_version : custom_rate_version);
-    if (bytes.size() != size || bytes.front() != expected) {
+    if (bytes.empty() || (!tag_.enabled && bytes.size() != size) || bytes.front() != expected) {
         return false;
     }
     Reader reader{bytes.subspan(1)};
-    if (tick_rate_ != simulation_hz && reader.read(2) != tick_rate_) return false;
+    if ((tag_.enabled || tick_rate_ != simulation_hz) && reader.read(2) != tick_rate_) return false;
+    if (tag_.enabled && (reader.read(1) != team_size() || reader.read(2) != static_cast<unsigned>(tag_.cooldown) ||
+        reader.read(1) != static_cast<unsigned>(tag_.manual | (tag_.replace_on_ko << 1)))) return false;
     if (extended_ && reader.read(8) != catalog_signature(*this)) return false;
     const auto read_move = [&] {
         const auto index = static_cast<MoveIndex>(reader.read(move_width));
@@ -285,8 +347,26 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         return false;
     }
     restored.result = static_cast<RoundResult>(result);
+    if (tag_.enabled) {
+        for (std::size_t side = 0; side < restored.teams.size(); ++side) {
+            auto& team = restored.teams[side];
+            team.active = static_cast<std::uint8_t>(reader.read(1));
+            team.cooldown = static_cast<std::uint16_t>(reader.read(2));
+            team.arrival_tick = reader.read(8);
+            const auto held = reader.read(1);
+            if (team.active >= team_size() || team.cooldown > tag_.cooldown || team.arrival_tick > restored.tick ||
+                held > 1 || (held && !tag_.manual)) return false;
+            team.tag_held = held != 0;
+            for (std::size_t member = 0; member < team_size(); ++member) {
+                if (member != team.active &&
+                    !read_reserve(reader, team.bench[member], team_character(side, member), restored.tick)) return false;
+            }
+        }
+    }
     for (std::size_t i = 0; i < restored.fighters.size(); ++i) {
         auto& actor = restored.fighters[i];
+        const auto& definition_character = team_character(i, restored.teams[i].active);
+        const auto history_ticks = restored.tick - restored.teams[i].arrival_tick;
         actor.id = static_cast<std::uint32_t>(reader.read(4));
         actor.x = reader.fixed();
         actor.y = reader.fixed();
@@ -306,9 +386,9 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             facing > 1 ||
             actor.x < Fixed::pixels(stage_.left) || actor.x > Fixed::pixels(stage_.right) ||
             actor.y < floor || actor.y > floor + Fixed::pixels(4096) ||
-            (actor.y == floor && actor.vertical_speed < Fixed{}) || actor.health > characters_[i].max_health ||
+            (actor.y == floor && actor.vertical_speed < Fixed{}) || actor.health > definition_character.max_health ||
             actor.stun > 1200 || connected > 1 || actor.motion_tick > restored.tick ||
-            count != std::min<std::uint64_t>(restored.tick, InputState::history_size)) {
+            count != std::min<std::uint64_t>(history_ticks, InputState::history_size)) {
             return false;
         }
         actor.motion = static_cast<Motion>(motion);
@@ -316,9 +396,9 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             if (connected != 0 || actor.motion == Motion::Attacking) {
                 return false;
             }
-        } else if (actor.attack_slot >= characters_[i].attacks.size() ||
-            !characters_[i].attacks[actor.attack_slot].enabled || actor.motion != Motion::Attacking ||
-            actor.motion_tick >= static_cast<unsigned>(characters_[i].attacks[actor.attack_slot].length())) {
+        } else if (actor.attack_slot >= definition_character.attacks.size() ||
+            !definition_character.attacks[actor.attack_slot].enabled || actor.motion != Motion::Attacking ||
+            actor.motion_tick >= static_cast<unsigned>(definition_character.attacks[actor.attack_slot].length())) {
             return false;
         }
         actor.attack_connected = connected != 0;
@@ -339,18 +419,18 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         actor.down = static_cast<int>(reader.read(2));
         actor.wake = static_cast<int>(reader.read(2));
         const auto fresh = reader.read(1);
-        if (fresh > 1 || actor.meter > characters_[i].meter_max || actor.down > 600 ||
-            actor.wake > characters_[i].wake_up ||
+        if (fresh > 1 || actor.meter > meter_max(i) || actor.down > 600 ||
+            actor.wake > definition_character.wake_up ||
             (actor.attack_slot == no_attack && (actor.armor != 0 || fresh != 0)) ||
-            (actor.attack_slot != no_attack && actor.armor > characters_[i].attacks[actor.attack_slot].advanced.armor_hits) ||
+            (actor.attack_slot != no_attack && actor.armor > definition_character.attacks[actor.attack_slot].advanced.armor_hits) ||
             (fresh != 0 && (connected != 0 || actor.motion_tick != 0))) {
             return false;
         }
         actor.attack_fresh = fresh != 0;
         actor.commands.size = static_cast<std::uint16_t>(reader.read(2));
         actor.commands.cursor = static_cast<std::uint16_t>(reader.read(2));
-        if (actor.commands.size != std::min<std::uint64_t>(restored.tick, CommandInput::capacity) ||
-            actor.commands.cursor != restored.tick % CommandInput::capacity) {
+        if (actor.commands.size != std::min<std::uint64_t>(history_ticks, CommandInput::capacity) ||
+            actor.commands.cursor != history_ticks % CommandInput::capacity) {
             return false;
         }
         for (std::size_t index = 0; index < actor.commands.directions.size(); ++index) {
@@ -365,7 +445,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             matches = static_cast<std::uint32_t>(reader.read(4));
             std::uint32_t allowed = 0;
             if (actor.input.action_ages[button] != InputState::expired) {
-                const auto& commands = characters_[i].commands;
+                const auto& commands = definition_character.commands;
                 for (std::size_t command = 0; command < std::min(commands.size(), max_commands); ++command) {
                     if (commands[command].button == button) {
                         allowed |= std::uint32_t{1} << command;
@@ -377,7 +457,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             }
         }
         if (extended_) {
-            for (const auto& command : characters_[i].commands) {
+            for (const auto& command : definition_character.commands) {
                 const auto age = reader.read(1);
                 if (age > static_cast<unsigned>(command.buffer_ticks) ||
                     (age && layout_.empty() && actor.commands.buffered.size() < max_commands && !command.extended()))
@@ -393,13 +473,13 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         if (confirm > static_cast<unsigned>(Confirm::Block) || actor.attack_generation > restored.tick ||
             (actor.attack_slot != no_attack && actor.attack_generation == 0) ||
             ((actor.attack_slot == no_attack || actor.attack_fresh) && confirm != 0) ||
-            actor.combo_damage > characters_[i].max_health - actor.health ||
+            actor.combo_damage > definition_character.max_health - actor.health ||
             actor.combo_scale < 1 || actor.combo_scale > 100 ||
             (actor.combo_hits == 0 && (actor.combo_damage != 0 || actor.combo_scale != 100))) {
             return false;
         }
         actor.confirm = static_cast<Confirm>(confirm);
-        const auto& script = characters_[i].script;
+        const auto& script = definition_character.script;
         if (!read_script(reader, actor.script, restored.tick) ||
             !read_script_attack(reader, actor.scripted_attack) ||
             (!script.enabled && actor.script != ScriptState{}) ||
@@ -408,7 +488,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         }
         if (extended_) {
             auto& gameplay = actor.gameplay;
-            const auto& definition = characters_[i].gameplay;
+            const auto& definition = definition_character.gameplay;
             gameplay.state = static_cast<MoveIndex>(reader.read(4));
             gameplay.ability = static_cast<MoveIndex>(reader.read(4));
             gameplay.state_age = static_cast<std::uint32_t>(reader.read(4));
@@ -462,15 +542,15 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             }
         } else {
             if (shot.id >= restored.next_projectile_id || shot.owner >= characters_.size() ||
-                shot.attack_slot >= characters_[shot.owner].attacks.size() || facing > 1 || shot.remaining < 1 ||
+                shot.attack_slot >= team_character(shot.owner, restored.teams[shot.owner].active).attacks.size() || facing > 1 || shot.remaining < 1 ||
                 shot.x < Fixed::pixels(stage_.left - 256) || shot.x > Fixed::pixels(stage_.right + 256) ||
                 shot.y < Fixed::pixels(stage_.ground) || shot.y > Fixed::pixels(stage_.ground + (extended_ ? 4096 : 0)) ||
                 shot.attack_generation == 0 ||
                 shot.attack_generation > restored.fighters[shot.owner].attack_generation) {
                 return false;
             }
-            const auto& attack = characters_[shot.owner].attacks[shot.attack_slot];
-            const auto& script = characters_[shot.owner].script;
+            const auto& attack = team_character(shot.owner, restored.teams[shot.owner].active).attacks[shot.attack_slot];
+            const auto& script = team_character(shot.owner, restored.teams[shot.owner].active).script;
             if (!attack.enabled || attack.advanced.kind != AttackKind::Projectile ||
                 shot.remaining > attack.advanced.projectile_lifetime ||
                 (shot.scripted_attack && (!script.enabled || !script.attacks))) {
@@ -496,7 +576,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             cue.due < restored.round_ticks || cue.due > std::uint64_t(restored.round_ticks) + 1800) {
             return false;
         }
-        const auto& character = characters_[cue.owner];
+        const auto& character = team_character(cue.owner, restored.teams[cue.owner].active);
         if (cue.attack_slot == no_attack) {
             const auto label = script_name(cue.script_name);
             if (label.empty() || ((!character.script.enabled || !character.script.cinematics) &&
@@ -518,7 +598,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         }
         return true;
     };
-    if (!unique_ids(restored.projectiles) || !unique_ids(restored.cues)) {
+    if (!reader.valid || !reader.bytes.empty() || !unique_ids(restored.projectiles) || !unique_ids(restored.cues)) {
         return false;
     }
     state_ = restored;

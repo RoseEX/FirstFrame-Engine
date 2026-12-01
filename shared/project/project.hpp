@@ -1,12 +1,20 @@
 #pragma once
 #include "simulation/character.hpp"
 #include "simulation/stage.hpp"
+#include "simulation/match.hpp"
 #include "project/game_settings.hpp"
+#include "project/standards.hpp"
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 
 namespace firstframe {
+struct AssetFolder {
+    std::string name, parent;
+    bool operator==(const AssetFolder&) const = default;
+};
+
 struct Project {
     std::string id;
     std::string name;
@@ -14,10 +22,21 @@ struct Project {
     std::vector<Stage> stages;
     InputLayout actions;
     GameSettings game;
+    ProjectStandards standards;
+    std::map<std::string, std::string, std::less<>> asset_labels;
+    std::map<std::string, AssetFolder, std::less<>> asset_folders;
+    std::map<std::string, std::string, std::less<>> asset_locations;
     bool operator==(const Project&) const = default;
 };
 
-inline constexpr int project_schema_version = 8;
+inline constexpr int project_schema_version = 11;
+inline constexpr std::size_t max_asset_folders = 4096;
+bool valid_asset_folder_name(std::string_view name);
+
+using TeamSelection = std::array<std::array<std::size_t, max_team_members>, 2>;
+InputLayout match_layout(const Project& project);
+Match project_match(const Project& project, const TeamSelection& selection, std::size_t stage,
+    InputRules rules = {}, std::uint32_t seed = 1);
 
 std::string new_object_id();
 std::filesystem::path path_from_utf8(const std::string& value);

@@ -1,4 +1,6 @@
 #include "editors/combat_editor.hpp"
+#include "application/studio_ui.hpp"
+#include "editors/standards_editor.hpp"
 #include "platform/desktop.hpp"
 
 #include <imgui.h>
@@ -37,6 +39,10 @@ bool select_item(const char* label, const std::vector<Item>& items, std::size_t&
 }
 
 void integer(const char* label, int& value, int lower, int upper) {
+    const auto& style = ImGui::GetStyle();
+    const auto available = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x - style.ItemInnerSpacing.x - 6;
+    const auto minimum = ImGui::GetFrameHeight() * 2.1f;
+    ImGui::SetNextItemWidth(std::clamp(available, minimum, std::max(minimum, 160 * style.FontScaleMain)));
     if (ImGui::InputInt(label, &value, 1, 10)) {
         value = std::clamp(value, lower, upper);
     }
@@ -112,6 +118,44 @@ bool choose_attack(const char* label, const Character& character, std::string& i
     return changed;
 }
 
+std::string_view command_attack(const Command& command) {
+    if (!command.destination.empty()) return command.destination;
+    if (command.target < action_names.size()) return action_names[command.target];
+    return {};
+}
+
+void choose_command_destination(const Character& character, Command& command) {
+    const auto attack = attack_index(character, command_attack(command));
+    const auto ability = gameplay_index(character.gameplay.abilities, command.ability);
+    std::string preview = "None";
+    if (ability != no_attack) preview = "Ability: " + character.gameplay.abilities[ability].name;
+    else if (attack != no_attack) preview = "Attack: " + character.attacks[attack].name;
+    if (!ImGui::BeginCombo("Destination", preview.c_str())) return;
+    const auto set = [&](std::string_view attack_id, std::string_view ability_id) {
+        command.target = no_command_target;
+        command.destination = attack_id;
+        command.ability = ability_id;
+    };
+    if (ImGui::Selectable("None", attack == no_attack && ability == no_attack)) set({}, {});
+    ImGui::SeparatorText("Attacks");
+    for (MoveIndex index = 0; index < character.attacks.size(); ++index) {
+        const auto id = attack_id(character, index);
+        const auto label = (index < action_names.size() ? std::string(id) + "  " : "") + character.attacks[index].name;
+        ImGui::PushID(id.data(), id.data() + id.size());
+        if (ImGui::Selectable(label.c_str(), ability == no_attack && attack == index)) set(id, {});
+        ImGui::PopID();
+    }
+    if (!character.gameplay.abilities.empty()) {
+        ImGui::SeparatorText("Movement abilities");
+        for (const auto& item : character.gameplay.abilities) {
+            ImGui::PushID(item.id.c_str());
+            if (ImGui::Selectable(item.name.c_str(), command.ability == item.id)) set({}, item.id);
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndCombo();
+}
+
 template<class Item>
 bool choose_id(const char* label, const std::vector<Item>& items, std::string& id, const char* empty = "None") {
     const auto selected = std::ranges::find(items, id, &Item::id);
@@ -135,6 +179,93 @@ void resource_gate(const Character& character, ResourceGate& gate) {
         gate.cost = std::min(gate.cost, character.gameplay.resources[index].maximum);
         integer("Resource cost", gate.cost, 0, character.gameplay.resources[index].maximum);
     }
+}
+
+constexpr const char* attack_templates[]{"Custom", "Light normal", "Medium normal", "Heavy normal", "Special",
+    "Super", "Grab", "Launcher", "Overhead", "Low", "Air attack", "Dash attack", "Counterattack", "Projectile"};
+
+Attack template_attack(int selected) {
+    if (selected >= 1 && selected <= 4) return starter_attack(selected - 1);
+    Attack attack;
+    switch (selected) {
+    case 5: attack.damage = 180; attack.advanced.super_freeze = 25; break;
+    case 6: attack.advanced.kind = AttackKind::Throw; attack.startup = 4; break;
+    case 7: attack.advanced.launch = 11; break;
+    case 8: attack.advanced.guard = GuardLevel::High; break;
+    case 9: attack.advanced.guard = GuardLevel::Low; break;
+    case 10: attack.required_context = AttackContext::Airborne; break;
+    case 11: attack.required_context = AttackContext::Dash; attack.hitbox.x += 16; attack.recovery = 14; break;
+    case 12: attack.advanced.counter_damage = 50; attack.advanced.counter_stun = 10; break;
+    case 13: attack.advanced.kind = AttackKind::Projectile; break;
+    default: break;
+    }
+    return attack;
+}
+
+void attack_frame_data(Attack& attack, unsigned tick_rate) {
+    if (ImGui::BeginTable("Frame timings", 3, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextColumn();
+        integer("Startup", attack.startup, 0, 600);
+        ImGui::TableNextColumn();
+        integer("Active", attack.active, 1, 600);
+        ImGui::TableNextColumn();
+        integer("Recovery", attack.recovery, 0, 600);
+        ImGui::EndTable();
+    }
+
+    constexpr std::array colors{IM_COL32(70, 96, 142, 255), IM_COL32(173, 36, 59, 255), IM_COL32(47, 105, 86, 255)};
+    constexpr std::array names{"Startup", "Active", "Recovery"};
+    const std::array lengths{attack.startup, attack.active, attack.recovery};
+    ImGui::Text("%d frames at %u Hz", attack.length(), tick_rate);
+    const auto right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for (std::size_t phase = 0; phase < lengths.size(); ++phase) {
+        const auto label = std::string(names[phase]) + " " + std::to_string(lengths[phase]);
+        const auto size = ImGui::GetTextLineHeight() * .65f;
+        const auto& style = ImGui::GetStyle();
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + size + style.ItemInnerSpacing.x +
+            ImGui::CalcTextSize(label.c_str()).x <= right) ImGui::SameLine();
+        const auto at = ImGui::GetCursorScreenPos();
+        const auto top = at.y + (ImGui::GetTextLineHeight() - size) * .5f;
+        ImGui::GetWindowDrawList()->AddRectFilled({at.x, top}, {at.x + size, top + size}, colors[phase], 2);
+        ImGui::Dummy({size, ImGui::GetTextLineHeight()});
+        ImGui::SameLine(0, style.ItemInnerSpacing.x);
+        ImGui::TextUnformatted(label.c_str());
+    }
+    if (attack.length() == 0) return;
+
+    const auto cell = ImGui::CalcTextSize("1799").x + ImGui::GetStyle().FramePadding.x * 2;
+    const auto gap = std::max(2.f, ImGui::GetStyle().ItemInnerSpacing.x * .5f);
+    const auto stride = cell + gap;
+    const auto height = ImGui::GetFrameHeight();
+    const auto width = stride * attack.length() - gap;
+    const auto scrollbar = width > ImGui::GetContentRegionAvail().x ? ImGui::GetStyle().ScrollbarSize : 0.f;
+    ImGui::SetNextWindowContentSize({width, height});
+    if (ImGui::BeginChild("Frame strip", {0, height + scrollbar}, ImGuiChildFlags_None,
+        ImGuiWindowFlags_HorizontalScrollbar)) {
+        const auto at = ImGui::GetCursorScreenPos();
+        auto* draw = ImGui::GetWindowDrawList();
+        const auto first = std::max(0, static_cast<int>((draw->GetClipRectMin().x - at.x) / stride));
+        const auto last = std::min(attack.length(), static_cast<int>((draw->GetClipRectMax().x - at.x) / stride) + 1);
+        const auto phase_at = [&](int frame) {
+            return frame < attack.startup ? 0 : frame < attack.startup + attack.active ? 1 : 2;
+        };
+        for (int frame = first; frame < last; ++frame) {
+            const auto number = std::to_string(frame);
+            const auto x = at.x + frame * stride;
+            draw->AddRectFilled({x, at.y}, {x + cell, at.y + height}, colors[phase_at(frame)], 3);
+            const auto label = ImGui::CalcTextSize(number.c_str());
+            draw->AddText({x + (cell - label.x) * .5f, at.y + (height - label.y) * .5f},
+                IM_COL32_WHITE, number.c_str());
+        }
+        ImGui::Dummy({width, height});
+        if (ImGui::IsItemHovered()) {
+            const auto x = ImGui::GetMousePos().x - at.x;
+            const auto frame = static_cast<int>(x / stride);
+            if (frame >= 0 && frame < attack.length() && x - frame * stride < cell)
+                studio_ui::tooltip("Frame %d | %s", frame, names[phase_at(frame)]);
+        }
+    }
+    ImGui::EndChild();
 }
 
 InputLayout named_actions(const InputLayout& layout) {
@@ -199,7 +330,7 @@ void CombatEditor::reset() {
     view_.clear_assets();
     invalidate_match();
     attack_ = command_ = stage_edit_ = stage_play_ = 0;
-    players_ = {0, 1};
+    players_ = {{{{0, 1, 2}}, {{1, 0, 2}}}};
     background_source_.clear();
     foreground_source_.clear();
     audio_source_.clear();
@@ -215,17 +346,12 @@ void CombatEditor::reset() {
     gameplay_selection_ = {};
     pause_ = false;
     camera_preview_ = false;
+    animation_request_.reset();
+    cancel_command_recording();
 }
 
-void CombatEditor::attacks(Character& character) {
+void CombatEditor::attacks(Character& character, unsigned tick_rate) {
     ImGui::TextUnformatted(character.name.c_str());
-    integer("Maximum health", character.max_health, 1, 10000);
-    if (ImGui::CollapsingHeader("Meter and wake-up")) {
-        integer("Maximum meter", character.meter_max, 0, 10000);
-        character.meter_start = std::min(character.meter_start, character.meter_max);
-        integer("Starting meter", character.meter_start, 0, character.meter_max);
-        integer("Invulnerable wake-up ticks", character.wake_up, 0, 600);
-    }
     if (ImGui::Button("Fill unassigned slots with starter attacks")) {
         for (std::size_t i = 0; i < action_names.size(); ++i) {
             if (!character.attacks[i].enabled && character.attacks[i] == Attack{}) {
@@ -245,35 +371,71 @@ void CombatEditor::attacks(Character& character) {
     auto active_id = std::string(attack_id(character, static_cast<MoveIndex>(attack_)));
     if (choose_attack("Attack", character, active_id)) attack_ = attack_index(character, active_id);
     if (ImGui::Button("New attack")) {
-        Attack attack;
-        attack.id = new_object_id();
-        attack.enabled = true;
-        character.attacks.push_back(std::move(attack));
-        attack_ = character.attacks.size() - 1;
+        new_attack_name_ = "Attack " + std::to_string(character.attacks.size() + 1);
+        attack_template_ = 0;
+        ImGui::OpenPopup("Create Attack");
+    }
+    if (ImGui::BeginPopupModal("Create Attack", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::Combo("Template", &attack_template_, attack_templates, std::size(attack_templates)))
+            new_attack_name_ = attack_templates[attack_template_];
+        ImGui::InputText("Attack name", &new_attack_name_);
+        ImGui::BeginDisabled(new_attack_name_.empty() || new_attack_name_.size() > 100);
+        if (studio_ui::action("Create attack")) {
+            auto attack = template_attack(attack_template_);
+            attack.id = new_object_id();
+            attack.name = new_attack_name_;
+            attack.enabled = true;
+            character.attacks.push_back(std::move(attack));
+            attack_ = character.attacks.size() - 1;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
     ImGui::SameLine();
     if (ImGui::Button("Duplicate attack")) {
         auto attack = character.attacks[attack_];
         attack.id = new_object_id();
-        attack.name += " copy";
+        if (attack.name.size() <= 95) attack.name += " copy";
         character.attacks.push_back(std::move(attack));
         attack_ = character.attacks.size() - 1;
     }
-    if (attack_ >= action_names.size()) {
-        const auto id = character.attacks[attack_].id;
-        const bool in_use = std::ranges::any_of(character.commands, [&](const Command& command) {
-            return command.destination == id;
-        }) || std::ranges::any_of(character.attacks, [&](const Attack& move) {
-            return std::ranges::any_of(move.cancels, [&](const CancelRoute& route) { return route.destination == id; });
-        });
-        ImGui::SameLine();
-        ImGui::BeginDisabled(in_use);
-        if (ImGui::Button("Delete attack")) {
-            character.attacks.erase(character.attacks.begin() + attack_);
-            attack_ = 0;
+    const bool template_slot = attack_ < action_names.size();
+    const auto* remove_label = template_slot ? "Clear attack slot" : "Delete attack";
+    ImGui::SameLine();
+    if (ImGui::Button(remove_label)) ImGui::OpenPopup("Remove Attack");
+    if (ImGui::BeginPopupModal("Remove Attack", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("%s %s?", remove_label, character.attacks[attack_].name.c_str());
+        ImGui::TextUnformatted("Command assignments and incoming cancel routes to this attack will be cleared.");
+        if (ImGui::Button(remove_label)) {
+            const auto removed_id = std::string(attack_id(character, static_cast<MoveIndex>(attack_)));
+            for (auto& command : character.commands) {
+                if (command.destination == removed_id || (command.ability.empty() && command_attack(command) == removed_id)) {
+                    command.target = no_command_target;
+                    command.destination.clear();
+                }
+            }
+            for (auto& move : character.attacks) {
+                for (auto& route : move.cancels)
+                    if (!route.ability.empty() && route.destination == removed_id) route.destination.clear();
+                std::erase_if(move.cancels, [&](const CancelRoute& route) {
+                    return route.ability.empty() && (route.destination.empty() ?
+                        route.target == attack_ : route.destination == removed_id);
+                });
+            }
+            if (template_slot) character.attacks[attack_] = Attack{};
+            else {
+                character.attacks.erase(character.attacks.begin() + attack_);
+                attack_ = std::min(attack_, character.attacks.size() - 1);
+            }
+            invalidate_match();
+            ImGui::CloseCurrentPopup();
         }
-        ImGui::EndDisabled();
-        if (in_use) ImGui::SetItemTooltip("Remove assignments and cancel routes before deleting this attack.");
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
     auto& order = character.attack_priority;
     const auto selected = std::find(order.begin(), order.end(), static_cast<int>(attack_));
@@ -294,14 +456,17 @@ void CombatEditor::attacks(Character& character) {
     if (ImGui::SmallButton("Copy attack ID")) ImGui::SetClipboardText(id.c_str());
     ImGui::Checkbox("Enabled", &attack.enabled);
     ImGui::InputText("Attack name", &attack.name);
-    choose_id("Moveset", character.gameplay.movesets, attack.moveset, "Any moveset");
-    resource_gate(character, attack.resource);
-    ImGui::Checkbox("Allow Lua to request in air", &attack.airborne_script);
+    ImGui::Checkbox("Show advanced properties", &advanced_attack_view_);
     choice("Required attack context", attack.required_context, attack_context_names);
-    choose_id("Required state", character.gameplay.states, attack.required_state, "Any state");
-    integer("Minimum combo hits", attack.minimum_combo, 0, 65535);
-    integer("Maximum combo hits (0 for any)", attack.maximum_combo, 0, 65535);
-    ImGui::InputText("Lua attack condition", &attack.lua_condition);
+    if (advanced_attack_view_) {
+        choose_id("Moveset", character.gameplay.movesets, attack.moveset, "Any moveset");
+        resource_gate(character, attack.resource);
+        ImGui::Checkbox("Allow Lua to request in air", &attack.airborne_script);
+        choose_id("Required state", character.gameplay.states, attack.required_state, "Any state");
+        integer("Minimum combo hits", attack.minimum_combo, 0, 65535);
+        integer("Maximum combo hits (0 for any)", attack.maximum_combo, 0, 65535);
+        ImGui::InputText("Lua attack condition", &attack.lua_condition);
+    }
     choice("Attack type", attack.advanced.kind, attack_kind_names);
     const bool projectile = attack.advanced.kind == AttackKind::Projectile;
     if (attack.advanced.kind != AttackKind::Throw) {
@@ -320,10 +485,14 @@ void CombatEditor::attacks(Character& character) {
         ImGui::EndCombo();
     }
     choose_id("Custom animation", character.custom_animations, attack.animation, "Use motion slot");
+    if (ImGui::SmallButton("Open animation editor")) animation_request_ = AnimationRequest{attack.clip, attack.animation};
+    const auto clip = gameplay_index(character.custom_animations, attack.animation);
+    const auto& animation = clip == no_attack ? character.animations[static_cast<std::size_t>(attack.clip)] :
+        character.custom_animations[clip].clip;
+    if (attack.enabled && animation.frames.empty())
+        ImGui::TextWrapped("This attack has an empty animation. Assign a clip or add frames in Animation.");
     ImGui::SeparatorText("Frame data");
-    integer("Startup", attack.startup, 0, 600);
-    integer("Active", attack.active, 1, 600);
-    integer("Recovery", attack.recovery, 0, 600);
+    attack_frame_data(attack, tick_rate);
     integer("Damage", attack.damage, 0, 10000);
     integer("Hitstun", attack.hitstun, 0, 600);
     integer("Blockstun", attack.blockstun, 0, 600);
@@ -342,11 +511,34 @@ void CombatEditor::attacks(Character& character) {
                 std::clamp(box[2], 1, 4096), std::clamp(box[3], 1, 4096)};
         }
     }
-    advanced_attack(attack.advanced);
-    cancel_routes(character, attack);
+    if (advanced_attack_view_) {
+        advanced_attack(attack.advanced);
+        cancel_routes(character, attack);
+        if (!attack.cancels.empty() && ImGui::TreeNode("Cancel destinations")) {
+            std::optional<std::size_t> destination_to_open;
+            for (const auto& route : attack.cancels) {
+                if (!route.ability.empty()) {
+                    const auto ability = gameplay_index(character.gameplay.abilities, route.ability);
+                    if (ability != no_attack) ImGui::BulletText("%s to %s (%d–%d t)", attack.name.c_str(),
+                        character.gameplay.abilities[ability].name.c_str(), route.first, route.first + route.ticks - 1);
+                    continue;
+                }
+                const auto to = route.destination.empty() ? static_cast<MoveIndex>(route.target) :
+                    attack_index(character, route.destination);
+                if (to >= character.attacks.size()) continue;
+                const auto label = attack.name + " to " + character.attacks[to].name + " (" + std::to_string(route.first) +
+                    "–" + std::to_string(route.first + route.ticks - 1) + " t)";
+                ImGui::PushID(route.id.c_str());
+                if (ImGui::Selectable(label.c_str())) destination_to_open = to;
+                ImGui::PopID();
+            }
+            if (destination_to_open) attack_ = *destination_to_open;
+            ImGui::TreePop();
+        }
+    }
 }
 
-void CombatEditor::commands(Character& character, const InputLayout& layout) {
+bool CombatEditor::commands(Character& character, const InputLayout& layout, LocalInput& input) {
     ImGui::TextUnformatted(character.name.c_str());
     ImGui::Checkbox("Allow direct L / M / H / S attacks", &character.button_fallback);
     integer("Damage drop per combo hit (%)", character.combo_decay, 0, 100);
@@ -358,20 +550,78 @@ void CombatEditor::commands(Character& character, const InputLayout& layout) {
         commands.back().id = new_object_id();
         commands.back().name = "Command " + std::to_string(commands.size());
         commands.back().actions = {layout.empty() ? "L" : layout.front().id};
+        commands.back().target = no_command_target;
         command_ = commands.size() - 1;
     }
     if (commands.empty()) {
-        return;
+        return false;
     }
     select_item("Command", commands, command_);
     ImGui::SameLine();
     if (ImGui::Button("Remove command")) {
         commands.erase(commands.begin() + command_);
-        return;
+        return false;
     }
     auto& command = commands[command_];
+    if (capture_ && (capture_->character_id != character.id || capture_->command_id != command.id)) capture_.reset();
     ImGui::PushID(command.id.c_str());
     ImGui::InputText("Name", &command.name);
+    if (!capture_ && ImGui::Button("Record input")) {
+        input.configure(layout);
+        input.clear();
+        capture_ = CommandCapture{character.id, command.id};
+        ImGui::OpenPopup("Record Command");
+    }
+    if (ImGui::BeginPopupModal("Record Command", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (!capture_) {
+            ImGui::CloseCurrentPopup();
+        } else {
+            auto& capture = *capture_;
+            const auto frame = input.take()[0];
+            const auto direction = numpad_direction(frame, true, {});
+            if (direction != capture.last_direction && (!capture.motion.empty() || direction != 5) &&
+                capture.motion.size() < max_motion_steps)
+                capture.motion.push_back(direction);
+            capture.last_direction = direction;
+            const auto actions = named_actions(layout);
+            if (std::ranges::any_of(actions, [&](const auto& action) {
+                    return (frame.bits & ~capture.previous & bit(*find_action(layout, action.id))) != 0;
+                })) {
+                capture.actions.clear();
+                for (const auto& action : actions)
+                    if (frame.has(*find_action(layout, action.id))) capture.actions.push_back(action.id);
+            }
+            capture.previous = frame.bits;
+            ImGui::TextWrapped("Use Player 1 controls. The recorder assumes your character faces right.");
+            std::string motion;
+            for (const auto step : capture.motion) motion += static_cast<char>('0' + step);
+            ImGui::Text("Directions: %s", motion.empty() ? "None" : motion.c_str());
+            std::string chord;
+            for (const auto& id : capture.actions) {
+                if (!chord.empty()) chord += " + ";
+                const auto found = std::ranges::find(actions, id, &InputAction::id);
+                chord += found->name;
+            }
+            ImGui::Text("Actions: %s", chord.empty() ? "None" : chord.c_str());
+            ImGui::BeginDisabled(capture.motion.empty() && capture.actions.empty());
+            if (studio_ui::action("Use recorded input")) {
+                while (!capture.motion.empty() && capture.motion.back() == 5) capture.motion.pop_back();
+                command.motion = capture.motion;
+                if (!capture.actions.empty()) command.actions = capture.actions;
+                capture_.reset();
+                input.clear();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel recording") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                capture_.reset();
+                input.clear();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
     if (ImGui::TreeNodeEx("Input actions", ImGuiTreeNodeFlags_DefaultOpen)) {
         const auto toggle = [&](std::string_view id, const char* label) {
             const auto found = std::ranges::find(command.actions, id);
@@ -394,13 +644,14 @@ void CombatEditor::commands(Character& character, const InputLayout& layout) {
         }
         ImGui::TreePop();
     }
-    auto destination = command.destination.empty() ? std::string(action_names[command.target]) : command.destination;
-    if (choose_attack("Destination attack", character, destination)) {
-        command.destination = destination;
-        command.ability.clear();
+    choose_command_destination(character, command);
+    if (command.ability.empty()) {
+        const auto target = attack_index(character, command_attack(command));
+        if (target != no_attack && ImGui::SmallButton("Open destination attack")) {
+            attack_ = target;
+            open_attack_editor_ = true;
+        }
     }
-    if (choose_id("Destination ability", character.gameplay.abilities, command.ability) && !command.ability.empty())
-        command.destination.clear();
     choice("Context", command.context, attack_context_names);
     ImGui::InputText("Required state", &command.required_state);
     choose_id("Authored state", character.gameplay.states, command.required_state, "Any authored state");
@@ -425,6 +676,36 @@ void CombatEditor::commands(Character& character, const InputLayout& layout) {
     ImGui::Checkbox("Permissive cardinal directions", &command.permissive);
     ImGui::InputText("Lua command condition", &command.lua_condition);
     integer("Priority (lowest wins)", command.priority, -1000, 1000);
+    if (const auto conflict = std::ranges::find_if(commands, [&](const Command& candidate) {
+        if (&candidate == &command || candidate.priority != command.priority || candidate.context != command.context ||
+            candidate.motion != command.motion || candidate.charge_direction != command.charge_direction ||
+            candidate.sequence != command.sequence || candidate.required_state != command.required_state ||
+            candidate.required_ability != command.required_ability || (candidate.actions.empty() != command.actions.empty()))
+            return false;
+        return candidate.actions.empty() ? candidate.button == command.button :
+            std::ranges::is_permutation(candidate.actions, command.actions);
+    }); conflict != commands.end()) {
+        ImGui::TextWrapped("Overlapping command at the same priority: %s", conflict->name.c_str());
+    }
+    if (ImGui::TreeNodeEx("Direction keypad", ImGuiTreeNodeFlags_DefaultOpen)) {
+        constexpr std::array keys{7, 8, 9, 4, 5, 6, 1, 2, 3};
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            if (i % 3) ImGui::SameLine();
+            ImGui::BeginDisabled(command.motion.size() >= max_motion_steps);
+            if (ImGui::Button(std::to_string(keys[i]).c_str(), {42, 0}))
+                command.motion.push_back(static_cast<std::uint8_t>(keys[i]));
+            studio_ui::tooltip("%s", directions[keys[i]].data());
+            ImGui::EndDisabled();
+        }
+        if (!command.motion.empty()) {
+            std::string preview;
+            for (const auto step : command.motion) preview += static_cast<char>('0' + step);
+            ImGui::TextUnformatted(preview.c_str());
+            ImGui::SameLine();
+            if (ImGui::Button("Clear directions")) command.motion.clear();
+        }
+        ImGui::TreePop();
+    }
     ImGui::TextWrapped("Directions are relative to facing. Commands with equal priority use list order.");
     if (ImGui::Button("236")) {
         command.motion = {2, 3, 6};
@@ -477,6 +758,7 @@ void CombatEditor::commands(Character& character, const InputLayout& layout) {
         integer("Charge hold (ticks)", command.charge_ticks, 1, 180);
     }
     ImGui::PopID();
+    return capture_.has_value();
 }
 
 void CombatEditor::matrix(Character& character, const InputLayout& layout) {
@@ -500,9 +782,9 @@ void CombatEditor::matrix(Character& character, const InputLayout& layout) {
                 return command.context == matrix_context_ && command.motion.size() == 1 &&
                     command.motion[0] == direction && command.actions.size() == 1 &&
                     command.actions.front() == action.id && command.required_state == matrix_state_ &&
-                    command.ability.empty() && command.required_ability.empty();
+                    command.ability.empty() && command.required_ability.empty() && !command_attack(command).empty();
             });
-            auto destination = found == character.commands.end() ? std::string{} : found->destination;
+            auto destination = found == character.commands.end() ? std::string{} : std::string(command_attack(*found));
             ImGui::SetNextItemWidth(125);
             bool assign = choose_attack("##Assignment", character, destination);
             if (found == character.commands.end() && character.commands.size() < max_project_commands &&
@@ -525,6 +807,7 @@ void CombatEditor::matrix(Character& character, const InputLayout& layout) {
                     command.name = std::to_string(direction) + " " + action.name;
                     command.actions = {action.id};
                     command.destination = destination;
+                    command.target = no_command_target;
                     command.motion = {direction};
                     command.end_grace = 0;
                     command.context = matrix_context_;
@@ -551,8 +834,31 @@ void CombatEditor::matrix(Character& character, const InputLayout& layout) {
 
 bool CombatEditor::take_attack_editor_request() { return std::exchange(open_attack_editor_, false); }
 
+std::optional<CombatEditor::AnimationRequest> CombatEditor::take_animation_request() {
+    return std::exchange(animation_request_, std::nullopt);
+}
+
 void CombatEditor::gameplay(Character& character, const InputLayout& layout) {
     auto& data = character.gameplay;
+    const auto delete_definition = [&](const char* label, auto& definitions, std::size_t index, const char* reference) {
+        if (ImGui::Button(label)) ImGui::OpenPopup(label);
+        if (ImGui::BeginPopupModal(label, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("Delete %s?", definitions[index].name.c_str());
+            if (reference) ImGui::TextWrapped("%s", reference);
+            ImGui::PushID("Confirm deletion");
+            ImGui::BeginDisabled(reference != nullptr);
+            if (ImGui::Button(label)) {
+                definitions.erase(definitions.begin() + index);
+                invalidate_match();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+            ImGui::PopID();
+            ImGui::EndPopup();
+        }
+    };
     ImGui::Checkbox("Default walk", &data.walk);
     ImGui::SameLine();
     ImGui::Checkbox("Default jump", &data.jump);
@@ -618,6 +924,13 @@ void CombatEditor::gameplay(Character& character, const InputLayout& layout) {
             resource_gate(character, ability.resource);
             ImGui::InputText("Lua movement condition", &ability.lua_condition);
             ImGui::TextWrapped("Assign an input to this ability in Commands. Test it in Local Match.");
+            const bool assigned = std::ranges::any_of(character.commands, [&](const Command& command) {
+                return command.ability == ability.id || command.required_ability == ability.id;
+            }) || std::ranges::any_of(character.attacks, [&](const Attack& attack) {
+                return std::ranges::any_of(attack.cancels, [&](const CancelRoute& route) { return route.ability == ability.id; });
+            });
+            delete_definition("Delete ability", data.abilities, gameplay_selection_[0],
+                assigned ? "Clear this ability from commands and cancel routes first." : nullptr);
         }
     }
     if (ImGui::CollapsingHeader("Resources")) {
@@ -636,6 +949,11 @@ void CombatEditor::gameplay(Character& character, const InputLayout& layout) {
             integer("Initial value", resource.initial, 0, resource.maximum);
             integer("Gain on hit", resource.on_hit, 0, resource.maximum);
             ImGui::Checkbox("Show gauge in match", &resource.gauge);
+            const auto used = [&](const auto& entry) { return entry.resource.id == resource.id; };
+            const bool assigned = std::ranges::any_of(character.attacks, used) ||
+                std::ranges::any_of(data.abilities, used) || std::ranges::any_of(data.transitions, used);
+            delete_definition("Delete resource", data.resources, gameplay_selection_[1],
+                assigned ? "Clear this resource from attacks, abilities, and transitions first." : nullptr);
         }
     }
     if (ImGui::CollapsingHeader("States and transformations")) {
@@ -645,7 +963,12 @@ void CombatEditor::gameplay(Character& character, const InputLayout& layout) {
         }
         if (!data.movesets.empty()) {
             select_item("Moveset", data.movesets, gameplay_selection_[2]);
-            ImGui::InputText("Moveset name", &data.movesets[gameplay_selection_[2]].name);
+            auto& moveset = data.movesets[gameplay_selection_[2]];
+            ImGui::InputText("Moveset name", &moveset.name);
+            const auto used = [&](const auto& entry) { return entry.moveset == moveset.id; };
+            const bool assigned = std::ranges::any_of(data.states, used) || std::ranges::any_of(character.attacks, used);
+            delete_definition("Delete moveset", data.movesets, gameplay_selection_[2],
+                assigned ? "Clear this moveset from states and attacks first." : nullptr);
         }
         if (data.states.size() < 128 && ImGui::Button("Add state")) {
             data.states.emplace_back().id = new_object_id();
@@ -679,6 +1002,14 @@ void CombatEditor::gameplay(Character& character, const InputLayout& layout) {
                 ImGui::PopID();
                 rule = remove ? data.transitions.erase(rule) : std::next(rule);
             }
+            const auto used = [&](const auto& entry) { return entry.required_state == state.id; };
+            const bool assigned = data.initial_state == state.id || std::ranges::any_of(data.transitions,
+                [&](const StateTransition& rule) { return rule.from == state.id || rule.to == state.id; }) ||
+                std::ranges::any_of(character.commands, used) || std::ranges::any_of(character.attacks, used) ||
+                std::ranges::any_of(data.abilities, used);
+            delete_definition("Delete state", data.states, gameplay_selection_[3],
+                assigned ? "Clear references to this state from the initial state, transitions, commands, attacks, and abilities first." :
+                nullptr);
         }
     }
 }
@@ -687,6 +1018,7 @@ void CombatEditor::scripts(Character& character) {
     if (script_character_ != character.id) {
         script_character_ = character.id;
         script_diagnostic_.clear();
+        script_search_.clear();
     }
     auto& script = character.script;
     ImGui::TextUnformatted(character.name.c_str());
@@ -699,29 +1031,112 @@ void CombatEditor::scripts(Character& character) {
     ImGui::Checkbox("Allow cinematic conditions, cues and callbacks", &script.cinematics);
     ImGui::Checkbox("Allow custom gameplay conditions and effects", &script.gameplay);
     ImGui::SeparatorText("Lua source");
-    if (script.source.empty() && ImGui::Button("Insert starter script")) {
-        script.source =
-            "if ff.event == \"tick\" and ff.pressed(\"S\") then\n"
-            "    ff.set(\"focus\", ff.get(\"focus\") + 1)\n"
-            "    ff.transition(\"focused\")\n"
-            "end\n";
+    constexpr const char* templates[]{"Tick callback", "Attack condition", "Resource-gated move", "Transformation",
+        "Movement ability", "State transition", "Cancel condition"};
+    ImGui::SetNextItemWidth(190);
+    ImGui::Combo("Template", &script_template_, templates, std::size(templates));
+    const auto apply_template = [&] {
+        const auto first_id = [](const auto& items, const char* fallback) {
+            return items.empty() ? std::string(fallback) : items.front().id;
+        };
+        const auto state = first_id(character.gameplay.states, "state_id");
+        const auto ability = first_id(character.gameplay.abilities, "ability_id");
+        const auto resource = first_id(character.gameplay.resources, "resource_id");
+        switch (script_template_) {
+        case 0:
+            script.source = "if ff.event == \"tick\" and ff.pressed(\"S\") then\n"
+                "    ff.set(\"focus\", ff.get(\"focus\") + 1)\n    ff.transition(\"focused\")\nend\n";
+            break;
+        case 1:
+            script.source = "if ff.event == \"condition\" and ff.condition == \"attack_ready\" then\n"
+                "    return ff.health > 300\nend\n";
+            break;
+        case 2:
+            script.source = "if ff.event == \"condition\" and ff.condition == \"has_resource\" then\n"
+                "    return ff.resource(\"" + resource + "\") >= 10\nend\n";
+            break;
+        case 3:
+        case 5:
+            script.source = "if ff.event == \"tick\" and ff.pressed(\"S\") then\n"
+                "    ff.change_state(\"" + state + "\")\nend\n";
+            break;
+        case 4:
+            script.source = "if ff.event == \"tick\" and ff.pressed(\"S\") then\n"
+                "    ff.move(\"" + ability + "\")\nend\n";
+            break;
+        case 6:
+            script.source = "if ff.event == \"condition\" and ff.condition == \"allow_cancel\" then\n"
+                "    return ff.held(\"S\")\nend\n";
+            break;
+        }
         script_diagnostic_.clear();
+    };
+    ImGui::SameLine();
+    if (ImGui::Button("Use template")) {
+        if (script.source.empty()) apply_template();
+        else ImGui::OpenPopup("Replace Lua source");
     }
+    if (ImGui::BeginPopupModal("Replace Lua source", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Replace this character's code with the selected template?");
+        if (studio_ui::action("Replace source")) {
+            apply_template();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::InputTextWithHint("##Lua search", "Find text in script", &script_search_);
+    if (!script_search_.empty()) {
+        std::string lines;
+        for (std::size_t offset = 0, line = 1; offset < script.source.size(); ++line) {
+            const auto delimiter = script.source.find('\n', offset);
+            const auto row = std::string_view(script.source).substr(offset, delimiter - offset);
+            if (row.find(script_search_) != row.npos) {
+                if (!lines.empty()) lines += ", ";
+                lines += std::to_string(line);
+                if (lines.size() > 200) { lines += " …"; break; }
+            }
+            if (delimiter == script.source.npos) break;
+            offset = delimiter + 1;
+        }
+        ImGui::TextWrapped("%s", lines.empty() ? "No matching lines." : ("Matching lines: " + lines).c_str());
+    }
+    ImGui::Checkbox("Auto-indent", &auto_indent_);
     std::array<char, max_script_source + 1> source{};
     std::ranges::copy(script.source, source.begin());
+    studio_ui::push_code_font();
+    const auto indent = [](ImGuiInputTextCallbackData* edit) {
+        if (!(ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) ||
+            edit->CursorPos < 2 || edit->Buf[edit->CursorPos - 1] != '\n') return 0;
+        const auto text = std::string_view(edit->Buf, edit->CursorPos - 1);
+        const auto previous_end = text.find_last_of('\n');
+        const auto previous_start = previous_end == text.npos ? 0 : previous_end + 1;
+        const auto line = text.substr(previous_start);
+        const auto count = line.find_first_not_of(" \t");
+        std::string indentation(line.substr(0, count));
+        if (line.ends_with(" then") || line.ends_with(" do")) indentation += "    ";
+        if (!indentation.empty()) edit->InsertChars(edit->CursorPos, indentation.c_str());
+        return 0;
+    };
+    const auto flags = ImGuiInputTextFlags_AllowTabInput | (auto_indent_ ? ImGuiInputTextFlags_CallbackEdit : 0);
     if (ImGui::InputTextMultiline("##Lua source", source.data(), source.size(),
-            {-1, ImGui::GetTextLineHeight() * 12}, ImGuiInputTextFlags_AllowTabInput)) {
+            {-1, ImGui::GetTextLineHeight() * 12}, flags, indent)) {
         script.source = source.data();
         script_diagnostic_.clear();
     }
+    ImGui::PopFont();
     if (ImGui::Button("Validate source")) {
         script_diagnostic_ = validate_script(script.source);
+        script_error_ = !script_diagnostic_.empty();
         if (script_diagnostic_.empty()) {
             script_diagnostic_ = "Source compiled. Restart Local Match to test the script.";
         }
     }
     if (!script_diagnostic_.empty()) {
+        if (script_error_) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
         ImGui::TextWrapped("%s", script_diagnostic_.c_str());
+        if (script_error_) ImGui::PopStyleColor();
     }
 }
 
@@ -753,10 +1168,10 @@ void CombatEditor::audio_asset(const char* label, std::string& asset, const std:
     ImGui::PopID();
 }
 
-void CombatEditor::settings(Project& project, const std::filesystem::path& manifest) {
+void CombatEditor::settings(Project& project, const std::filesystem::path& manifest, SettingsView view) {
     auto& game = project.game;
     auto& display = game.display;
-    if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (view == SettingsView::Project && ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
         constexpr std::array presets{std::array{320, 180}, std::array{640, 360}, std::array{960, 540}, std::array{1920, 1080}};
         if (ImGui::BeginCombo("Internal resolution presets", "Choose a resolution")) {
             for (const auto& size : presets) {
@@ -783,15 +1198,32 @@ void CombatEditor::settings(Project& project, const std::filesystem::path& manif
         choice("Stage art filtering", display.art_filter, filter_names);
         choice("Resolution scaling", display.scaling, scaling_names);
         ImGui::Checkbox("Start fullscreen", &display.fullscreen);
-    }
-    if (ImGui::CollapsingHeader("Game rules", ImGuiTreeNodeFlags_DefaultOpen)) {
         int rate = static_cast<int>(game.tick_rate);
         integer("Fixed simulation ticks per second", rate, 15, 240);
         game.tick_rate = static_cast<unsigned>(rate);
+    }
+    if (view == SettingsView::Game && ImGui::CollapsingHeader("Game rules", ImGuiTreeNodeFlags_DefaultOpen)) {
         integer("Round duration (-1 = stage, 0 = untimed)", game.round_seconds, -1, 999);
         integer("Rounds to win", game.rounds_to_win, 1, 9);
+        ImGui::SeparatorText("Tag Team");
+        auto& tag = game.tag;
+        ImGui::Checkbox("Enable Tag Team", &tag.enabled);
+        if (tag.enabled) {
+            integer("Fighters per team", tag.size, 2, max_team_members);
+            ImGui::Checkbox("Allow manual tagging", &tag.manual);
+            ImGui::Checkbox("Bring in a reserve after knockout", &tag.replace_on_ko);
+            if (tag.manual) {
+                integer("Tag cooldown (ticks)", tag.cooldown, 0, max_tag_cooldown);
+                auto action = tag.action == built_in_tag_action ? std::string{} : tag.action;
+                if (choose_id("Tag action", named_actions(project.actions), action, "Dedicated Tag action"))
+                    tag.action = action.empty() ? built_in_tag_action : action;
+                if (tag.action == built_in_tag_action)
+                    ImGui::TextDisabled("Default Tag inputs: P1 L, P2 Keypad 5, gamepad left shoulder.");
+            }
+            ImGui::TextDisabled("Each side has one shared meter. Fighter health is tracked individually.");
+        }
     }
-    if (ImGui::CollapsingHeader("Menus and HUD")) {
+    if (view == SettingsView::Game && ImGui::CollapsingHeader("Menus and HUD")) {
         ImGui::Checkbox("Launch into selection menu", &game.show_menu);
         ImGui::InputText("Game title", &game.title);
         ImGui::InputText("Start button label", &game.start_label);
@@ -832,11 +1264,11 @@ void CombatEditor::settings(Project& project, const std::filesystem::path& manif
         }
         ImGui::PopID();
     };
-    if (ImGui::CollapsingHeader("Character and stage selection")) {
+    if (view == SettingsView::Game && ImGui::CollapsingHeader("Character and stage selection")) {
         select("Playable characters", project.characters, game.roster);
         select("Playable stages", project.stages, game.stages);
     }
-    if (ImGui::CollapsingHeader("Audio")) {
+    if (view == SettingsView::Game && ImGui::CollapsingHeader("Audio")) {
         ImGui::SliderInt("Stage music volume", &game.music_volume, 0, 100, "%d%%");
         ImGui::SliderInt("Combat sound volume", &game.effects_volume, 0, 100, "%d%%");
         ImGui::InputText("WAV source path", &audio_source_);
@@ -844,7 +1276,7 @@ void CombatEditor::settings(Project& project, const std::filesystem::path& manif
         audio_asset("Block sound", game.block_sound, manifest);
         if (!diagnostic_.empty()) ImGui::TextWrapped("%s", diagnostic_.c_str());
     }
-    if (ImGui::CollapsingHeader("Export")) {
+    if (view == SettingsView::Export) {
         ImGui::InputText("New export folder", &destination_);
         ImGui::BeginDisabled(destination_.empty());
         if (ImGui::Button("Export playable folder")) {
@@ -866,6 +1298,8 @@ void CombatEditor::stages(Project& project, const std::filesystem::path& manifes
         Stage stage;
         stage.id = new_object_id();
         stage.name = "Stage " + std::to_string(project.stages.size() + 1);
+        apply_standards(stage, project.standards.stage, all_stage_standards);
+        set_standard_links(project.standards.stage_links, stage.id, all_stage_standards);
         project.stages.push_back(std::move(stage));
         stage_edit_ = project.stages.size() - 1;
     }
@@ -875,31 +1309,41 @@ void CombatEditor::stages(Project& project, const std::filesystem::path& manifes
     select_item("Stage", project.stages, stage_edit_);
     if (project.stages.size() < 128 && ImGui::Button("Duplicate stage")) {
         auto copy = project.stages[stage_edit_];
+        const auto mask = linked_standards(project.standards.stage_links, copy.id);
         copy.id = new_object_id();
-        copy.name += " copy";
+        if (copy.name.size() <= 95) copy.name += " copy";
+        set_standard_links(project.standards.stage_links, copy.id, mask);
         project.stages.push_back(std::move(copy));
         stage_edit_ = project.stages.size() - 1;
     }
+    if (project.stages.size() < 128) ImGui::SameLine();
+    if (ImGui::Button("Delete stage")) ImGui::OpenPopup("Delete Stage");
+    bool deleted = false;
+    if (ImGui::BeginPopupModal("Delete Stage", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Delete %s?", project.stages[stage_edit_].name.c_str());
+        ImGui::TextUnformatted("This removes the stage from the project and the playable stage list.");
+        if (project.game.stages.size() == 1 && project.game.stages.front() == project.stages[stage_edit_].id &&
+            project.stages.size() > 1)
+            ImGui::TextUnformatted("The remaining stages will become playable.");
+        if (ImGui::Button("Delete stage")) {
+            const auto id = project.stages[stage_edit_].id;
+            project.stages.erase(project.stages.begin() + stage_edit_);
+            project.standards.stage_links.erase(id);
+            std::erase(project.game.stages, id);
+            select_stage(project.stages.empty() ? 0 : std::min(stage_edit_, project.stages.size() - 1));
+            invalidate_match();
+            deleted = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (deleted) return;
     auto& stage = project.stages[stage_edit_];
     ImGui::InputText("Stage name", &stage.name);
-    integer("Left boundary", stage.left, -4096, stage.right - 256);
-    integer("Right boundary", stage.right, stage.left + 256, 4096);
-    integer("Ground Y", stage.ground, -1024, 1024);
-    stage.camera_left = std::clamp(stage.camera_left, stage.left, stage.right);
-    stage.camera_right = std::clamp(stage.camera_right, stage.camera_left, stage.right);
-    integer("Camera center left", stage.camera_left, stage.left, stage.camera_right);
-    integer("Camera center right", stage.camera_right, stage.camera_left, stage.right);
-    const int lower = stage.left + 12, upper = stage.right - 12;
-    for (auto& spawn : stage.spawn) {
-        spawn = std::clamp(spawn, lower, upper);
-    }
-    integer("Player 1 spawn", stage.spawn[0], lower, upper);
-    integer("Player 2 spawn", stage.spawn[1], lower, upper);
-    integer("Round seconds (0 = untimed)", stage.round_seconds, 0, 999);
+    edit_stage_standards(stage, &project.standards);
     ImGui::SeparatorText("Camera and presentation");
-    ImGui::SliderInt("Camera zoom", &stage.camera_zoom, 25, 300, "%d%%");
-    ImGui::SliderInt("Vertical camera offset", &stage.camera_offset, -240, 240);
-    ImGui::SliderInt("Background parallax", &stage.parallax, 0, 200, "%d%%");
     edit_color("Clear color", stage.clear_color);
     const auto visual_asset = [&](const char* label, std::string& path, std::string& asset) {
         ImGui::PushID(label);
@@ -939,7 +1383,7 @@ void CombatEditor::stages(Project& project, const std::filesystem::path& manifes
         auto presentation = project.game;
         presentation.show_hud = false;
         view_.configure(presentation);
-        const Match preview({Character{}, Character{}}, {}, 1, stage);
+        const Match preview({Character{}, Character{}}, {}, 1, project.standards.resolve(stage));
         show(preview, manifest, !camera_preview_);
     } catch (const std::exception& failure) {
         ImGui::TextWrapped("%s", failure.what());
@@ -962,16 +1406,32 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
         ImGui::TextWrapped("Create a character and stage to start a local match.");
         return false;
     }
-    select_item("Player 1", project.characters, players_[0]);
-    select_item("Player 2", project.characters, players_[1]);
+    const auto& tag = project.game.tag;
+    for (std::size_t side = 0; side < players_.size(); ++side) {
+        const auto label = "Player " + std::to_string(side + 1);
+        select_item(tag.enabled ? (label + " lead").c_str() : label.c_str(), project.characters, players_[side][0]);
+        if (tag.enabled) {
+            for (int member = 1; member < tag.size; ++member)
+                select_item((label + " reserve " + std::to_string(member)).c_str(), project.characters, players_[side][member]);
+        }
+    }
     select_item("Stage", project.stages, stage_play_);
     if (ImGui::Button(match_ ? "Restart match" : "Start local match") || restart ||
-        (match_ && match_->tick_rate() != project.game.tick_rate)) {
-        match_.emplace(std::array{project.characters[players_[0]], project.characters[players_[1]]},
-            rules, 1, project.game.match_stage(project.stages[stage_play_]), project.actions, project.game.tick_rate);
+        (match_ && (match_->tick_rate() != project.game.tick_rate || match_->tag_rules() != tag))) {
+        try {
+            match_ = project_match(project, players_, stage_play_, rules);
+            diagnostic_.clear();
+        } catch (const std::exception& failure) {
+            diagnostic_ = failure.what();
+            invalidate_match();
+        }
+        if (!match_) {
+            ImGui::TextWrapped("%s", diagnostic_.c_str());
+            return false;
+        }
         audio_.configure(manifest, project.game, match_->stage());
         view_.reset_effects();
-        input.configure(project.actions);
+        input.configure(match_->layout());
         pause_ = false;
         event_.clear();
         command_event_.clear();
@@ -979,8 +1439,10 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
         input.clear();
     }
     if (!match_) {
+        if (!diagnostic_.empty()) ImGui::TextWrapped("%s", diagnostic_.c_str());
         return false;
     }
+    input.configure(match_->layout());
     ImGui::SameLine();
     if (ImGui::Button("Stop match")) {
         invalidate_match();
@@ -1015,6 +1477,8 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
                 command_event_ = std::move(message);
             } else if (entry.kind == EventKind::AttackCanceled) {
                 cancel_event_ = std::move(message);
+            } else if (entry.kind == EventKind::Tagged) {
+                event_ = "P" + std::to_string(entry.actor) + " tagged in " + entry.marker;
             } else if (!message.empty()) {
                 event_ = std::move(message);
             }

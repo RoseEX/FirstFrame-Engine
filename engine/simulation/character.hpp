@@ -153,6 +153,7 @@ struct Character {
     ScriptDefinition script;
     GameplayDefinition gameplay;
     std::vector<NamedAnimation> custom_animations;
+    std::string portrait;
     bool operator==(const Character&) const = default;
 };
 

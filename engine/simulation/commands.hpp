@@ -19,6 +19,8 @@ enum class AttackContext : std::uint8_t { Legacy, Grounded, Standing, Crouching,
 inline constexpr std::array<std::string_view, 11> attack_context_names{
     "Legacy", "Grounded", "Standing", "Crouching", "Airborne", "Landing", "Wake up", "Wall", "Any", "Dash", "Run"};
 
+inline constexpr std::uint8_t no_command_target = 255;
+
 struct Command {
     std::string id;
     std::string name = "New Command";
@@ -41,7 +43,7 @@ struct Command {
     int sequence_ticks = 10;
     std::string lua_condition;
     bool extended() const {
-        return !actions.empty() || !sequence.empty() || !destination.empty() || !ability.empty() ||
+        return target == no_command_target || !actions.empty() || !sequence.empty() || !destination.empty() || !ability.empty() ||
             context != AttackContext::Legacy || !required_state.empty() || !required_ability.empty() ||
             buffer_ticks != 6 || chord_ticks != 0 || permissive || !lua_condition.empty();
     }

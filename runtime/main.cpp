@@ -65,14 +65,14 @@ struct Session {
     fs::path manifest;
     Project project;
     Match match;
-    std::array<std::size_t, 3> selection;
+    TeamSelection selection;
+    std::size_t stage = 0;
     std::array<int, 2> wins{};
     unsigned round = 0;
     bool menu = false;
 
     void restart() {
-        match = Match({project.characters[selection[0]], project.characters[selection[1]]}, {},
-            ++round, project.game.match_stage(project.stages[selection[2]]), project.actions, project.game.tick_rate);
+        match = project_match(project, selection, stage, {}, ++round);
     }
 };
 
@@ -110,23 +110,27 @@ struct GameMenu {
     std::size_t row = 0;
 
     bool choose(SDL_Scancode key, Session& session) {
-        if (key == SDL_SCANCODE_UP) row = (row + 4) % 5;
-        if (key == SDL_SCANCODE_DOWN) row = (row + 1) % 5;
-        if ((key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT) && row < 3) {
-            const auto update = [&](const auto& definitions, const auto& ids) {
+        const auto members = session.match.team_size();
+        const auto stage_row = members * 2;
+        const auto rows = stage_row + 3;
+        if (key == SDL_SCANCODE_UP) row = (row + rows - 1) % rows;
+        if (key == SDL_SCANCODE_DOWN) row = (row + 1) % rows;
+        if ((key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT) && row <= stage_row) {
+            const auto update = [&](const auto& definitions, const auto& ids, std::size_t& selected) {
                 std::vector<std::size_t> selections;
                 for (std::size_t i = 0; i < definitions.size(); ++i)
                     if (ids.empty() || std::ranges::find(ids, definitions[i].id) != ids.end()) selections.push_back(i);
-                const auto found = std::ranges::find(selections, session.selection[row]);
+                const auto found = std::ranges::find(selections, selected);
                 const auto index = found == selections.end() ? 0 : static_cast<std::size_t>(found - selections.begin());
                 const auto direction = key == SDL_SCANCODE_LEFT ? selections.size() - 1 : 1;
-                session.selection[row] = selections[(index + direction) % selections.size()];
+                selected = selections[(index + direction) % selections.size()];
             };
-            if (row == 2) update(session.project.stages, session.project.game.stages);
-            else update(session.project.characters, session.project.game.roster);
+            if (row == stage_row) update(session.project.stages, session.project.game.stages, session.stage);
+            else update(session.project.characters, session.project.game.roster,
+                session.selection[row / members][row % members]);
         }
-        if (key == SDL_SCANCODE_RETURN && row == 4) return false;
-        if (key == SDL_SCANCODE_RETURN && row == 3) {
+        if (key == SDL_SCANCODE_RETURN && row == stage_row + 2) return false;
+        if (key == SDL_SCANCODE_RETURN && row == stage_row + 1) {
             session.wins = {};
             session.round = 0;
             session.restart();
@@ -135,25 +139,50 @@ struct GameMenu {
         return true;
     }
 
-    void draw(SDL_Renderer* renderer, const Session& session) const {
+    void draw(SDL_Renderer* renderer, const Session& session, SpriteCache& art) const {
         const auto& project = session.project;
         const auto title = project.game.title.empty() ? project.name : project.game.title;
         SDL_SetRenderDrawColor(renderer, 235, 239, 248, 255);
         SDL_RenderDebugText(renderer, 128, 98, title.c_str());
-        std::array<std::string, 5> rows{
-            "Player 1   " + project.characters[session.selection[0]].name,
-            "Player 2   " + project.characters[session.selection[1]].name,
-            "Stage      " + project.stages[session.selection[2]].name,
-            project.game.start_label, project.game.quit_label};
+        std::vector<std::string> rows;
+        for (std::size_t side = 0; side < session.selection.size(); ++side) {
+            for (std::size_t member = 0; member < session.match.team_size(); ++member) {
+                auto label = "Player " + std::to_string(side + 1);
+                if (session.match.team_size() > 1)
+                    label += member == 0 ? " lead" : " reserve " + std::to_string(member);
+                rows.push_back(label + "   " + project.characters[session.selection[side][member]].name);
+            }
+        }
+        rows.push_back("Stage   " + project.stages[session.stage].name);
+        rows.push_back(project.game.start_label);
+        rows.push_back(project.game.quit_label);
         for (std::size_t i = 0; i < rows.size(); ++i) {
             const auto line = std::string(i == row ? ">  " : "   ") + rows[i];
             const auto& accent = project.game.menu_accent;
             if (i == row) SDL_SetRenderDrawColor(renderer, accent[0], accent[1], accent[2], 255);
-            SDL_RenderDebugText(renderer, 128, 158 + static_cast<float>(i) * 34, line.c_str());
+            SDL_RenderDebugText(renderer, 128, 144 + static_cast<float>(i) * 30, line.c_str());
             if (i == row) SDL_SetRenderDrawColor(renderer, 235, 239, 248, 255);
         }
+        const auto members = session.match.team_size();
+        if (row < members * 2) {
+            const auto& fighter = project.characters[session.selection[row / members][row % members]];
+            if (!fighter.portrait.empty()) {
+                try {
+                    art.begin_frame();
+                    auto* portrait = art.load(path_to_utf8(sprite_path(session.manifest, fighter.portrait)));
+                    const auto scale = 168.f / std::max(portrait->w, portrait->h);
+                    SDL_SetTextureScaleMode(portrait, SDL_SCALEMODE_LINEAR);
+                    const SDL_FRect bounds{746.f - portrait->w * scale / 2, 200.f - portrait->h * scale / 2,
+                        portrait->w * scale, portrait->h * scale};
+                    SDL_RenderTexture(renderer, portrait, nullptr, &bounds);
+                } catch (const std::exception&) {
+                    SDL_RenderDebugText(renderer, 686, 200, "Portrait unavailable");
+                }
+            }
+        }
         if (project.game.show_hints)
-            SDL_RenderDebugText(renderer, 128, 364, "Up/Down  Row    Left/Right  Choose    Enter  Select");
+            SDL_RenderDebugText(renderer, 128, 164 + static_cast<float>(rows.size()) * 30,
+                "Up/Down  Row    Left/Right  Choose    Enter  Select");
     }
 };
 
@@ -209,23 +238,32 @@ Session open(const fs::path& path, const Options& selection) {
         selection.stage >= project.stages.size()) {
         throw std::runtime_error("Character or stage selection does not exist in this project.");
     }
-    std::array implied{selection.first, second, selection.stage};
+    TeamSelection teams{};
+    teams[0][0] = selection.first;
+    teams[1][0] = second;
+    auto stage = selection.stage;
+    std::vector<std::size_t> roster;
+    if (project.game.roster.empty()) {
+        for (std::size_t i = 0; i < project.characters.size(); ++i) roster.push_back(i);
+    } else {
+        for (const auto& id : project.game.roster)
+            roster.push_back(std::ranges::find(project.characters, id, &Character::id) - project.characters.begin());
+    }
     if (!selection.selected) {
-        if (!project.game.roster.empty()) {
-            const auto pick = [&](const std::string& id) {
-                return static_cast<std::size_t>(std::ranges::find(project.characters, id, &Character::id) -
-                    project.characters.begin());
-            };
-            implied[0] = pick(project.game.roster[0]);
-            implied[1] = pick(project.game.roster[project.game.roster.size() > 1 ? 1 : 0]);
-        }
-        if (!project.game.stages.empty()) implied[2] =
+        teams[0][0] = roster[0];
+        teams[1][0] = roster[roster.size() > 1 ? 1 : 0];
+        if (!project.game.stages.empty()) stage =
             std::ranges::find(project.stages, project.game.stages[0], &Stage::id) - project.stages.begin();
     }
-    Match match({project.characters[implied[0]], project.characters[implied[1]]}, {}, 1,
-        project.game.match_stage(project.stages[implied[2]]), project.actions, project.game.tick_rate);
+    for (auto& side : teams) {
+        const auto lead = std::ranges::find(roster, side[0]);
+        const auto offset = static_cast<std::size_t>(lead - roster.begin());
+        for (std::size_t member = 1; member < side.size(); ++member)
+            side[member] = roster[(offset + member) % roster.size()];
+    }
+    auto match = project_match(project, teams, stage);
     const bool menu = project.game.show_menu && !selection.selected;
-    return {path, std::move(project), std::move(match), implied, {}, 1, menu};
+    return {path, std::move(project), std::move(match), teams, stage, {}, 1, menu};
 }
 }
 
@@ -248,6 +286,7 @@ int main(int argc, char** argv) {
         TickClock clock;
         Presentation presentation;
         GameMenu menu;
+        SpriteCache menu_art(desktop.renderer());
         MatchAudio audio;
         auto previous = std::chrono::steady_clock::now();
         std::optional<Session> session;
@@ -262,6 +301,7 @@ int main(int argc, char** argv) {
             clock.set_rate(game.tick_rate);
             clock.reset();
             view.clear_assets();
+            menu_art.clear();
             audio.clear();
             if (!session->menu) audio.configure(session->manifest, game, session->match.stage());
             menu = {};
@@ -355,7 +395,8 @@ int main(int argc, char** argv) {
                         }
                     } else if (key == SDL_SCANCODE_F1) {
                         boxes = !boxes;
-                    } else if (session && key == SDL_SCANCODE_F3 && session->project.game.show_menu) {
+                    } else if (session && key == SDL_SCANCODE_F3 &&
+                        (session->project.game.show_menu || session->match.team_size() > 1)) {
                         return_to_menu();
                     } else if (session && key == SDL_SCANCODE_R) {
                         reset_match(true);
@@ -399,7 +440,7 @@ int main(int argc, char** argv) {
             SDL_SetRenderScale(desktop.renderer(), presentation.x, presentation.y);
             if (session) {
                 SDL_SetRenderDrawColor(desktop.renderer(), 235, 239, 248, 255);
-                if (session->menu) menu.draw(desktop.renderer(), *session);
+                if (session->menu) menu.draw(desktop.renderer(), *session, menu_art);
                 else {
                     if (session->project.game.show_hints)
                         SDL_RenderDebugText(desktop.renderer(), 20, 8, "R  Restart   F1  Boxes   F2  Controls   F11  Fullscreen");

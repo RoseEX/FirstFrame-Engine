@@ -337,11 +337,13 @@ bool start_attack(FighterState& fighter, const Character& character, TickEvents&
             fighter.input.action_ages[command.button] < input_buffer_ticks &&
             (fighter.commands.matches[command.button] & (std::uint32_t{1} << i)) != 0 :
             i < fighter.commands.buffered.size() && fighter.commands.buffered[i] != 0;
-        const auto target = command.destination.empty() ? command.target : attack_index(character, command.destination);
-        const auto ability = gameplay_index(character.gameplay.abilities, command.ability);
         if (!buffered) continue;
+        const auto target = !command.destination.empty() ? attack_index(character, command.destination) :
+            command.target == no_command_target ? no_attack : static_cast<MoveIndex>(command.target);
+        const auto ability = gameplay_index(character.gameplay.abilities, command.ability);
         std::string_view status;
-        if (chosen && command.priority >= chosen->priority) status = "Lower priority";
+        if (target == no_attack && command.ability.empty()) status = "No destination assigned";
+        else if (chosen && command.priority >= chosen->priority) status = "Lower priority";
         else if (!attack_context(fighter, character, stage, command.context)) status = "Wrong movement context";
         else if (!command.required_state.empty() && current_state(fighter, character) != command.required_state)
             status = "Required character state is inactive";
@@ -584,15 +586,46 @@ RoundResult resolve_round(const MatchState& state, const std::array<Character, 2
     }
     return score_a > score_b ? RoundResult::Player1 : RoundResult::Player2;
 }
+
+void prepare_character(Character& character) {
+    auto& attacks = character.attacks;
+    if (attacks.size() > action_names.size())
+        std::ranges::sort(std::span(attacks).subspan(action_names.size()), {}, &Attack::id);
+    auto& gameplay = character.gameplay;
+    std::ranges::sort(gameplay.resources, {}, &ResourceDefinition::id);
+    std::ranges::sort(gameplay.abilities, {}, &MovementAbility::id);
+    std::ranges::sort(gameplay.states, {}, &StateDefinition::id);
+    std::ranges::sort(gameplay.transitions, {}, &StateTransition::id);
+}
+
+GameplayState initial_gameplay(const Character& character) {
+    const auto& gameplay = character.gameplay;
+    GameplayState state;
+    state.usage.resize(gameplay.abilities.size());
+    state.state = gameplay_index(gameplay.states, gameplay.initial_state);
+    for (const auto& resource : gameplay.resources) state.resources.push_back(resource.initial);
+    return state;
+}
 }
 
 Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_t seed, Stage stage, InputLayout layout,
-    unsigned tick_rate)
-    : characters_(std::move(characters)), rules_(rules), stage_(std::move(stage)), layout_(std::move(layout)),
+    unsigned tick_rate, TagRules tag, ReserveLineups reserves)
+    : characters_(std::move(characters)), reserves_(std::move(reserves)), tag_(std::move(tag)),
+      rules_(rules), stage_(std::move(stage)), layout_(std::move(layout)),
       tick_rate_(tick_rate) {
     if (tick_rate < min_tick_rate || tick_rate > max_tick_rate) throw std::invalid_argument("Unsupported tick rate.");
     if (layout_.size() > action_capacity) throw std::invalid_argument("Too many logical input actions.");
-    extended_ = !layout_.empty() || std::ranges::any_of(characters_, [](const Character& character) {
+    if (tag_.enabled) {
+        if (tag_.size < 2 || tag_.size > static_cast<int>(max_team_members) ||
+            tag_.cooldown < 0 || tag_.cooldown > max_tag_cooldown ||
+            std::ranges::any_of(reserves_, [&](const auto& side) { return side.size() + 1 != team_size(); }))
+            throw std::invalid_argument("Invalid tag team configuration.");
+        if (tag_.manual) {
+            tag_control_ = find_action(layout_, tag_.action);
+            if (!tag_control_) throw std::invalid_argument("The tag action is missing from the match input layout.");
+        }
+    }
+    extended_ = tag_.enabled || !layout_.empty() || std::ranges::any_of(characters_, [](const Character& character) {
         return character.attacks.size() > action_names.size() || character.gameplay != GameplayDefinition{} ||
             character.commands.size() > max_commands || std::ranges::any_of(character.commands, &Command::extended) ||
             std::ranges::any_of(character.attacks, [](const Attack& attack) {
@@ -603,9 +636,16 @@ Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_
     state_.rng = seed == 0 ? 1 : seed;
     for (std::size_t i = 0; i < state_.fighters.size(); ++i) {
         auto& fighter = state_.fighters[i];
-        auto& attacks = characters_[i].attacks;
-        if (attacks.size() > action_names.size()) {
-            std::ranges::sort(std::span(attacks).subspan(action_names.size()), {}, &Attack::id);
+        auto& lead = characters_[i];
+        prepare_character(lead);
+        meter_max_[i] = lead.meter_max;
+        if (tag_.enabled) {
+            for (std::size_t member = 1; member < team_size(); ++member) {
+                auto& reserve = reserves_[i][member - 1];
+                prepare_character(reserve);
+                state_.teams[i].bench[member] = {reserve.max_health, {}, initial_gameplay(reserve)};
+                meter_max_[i] = std::max(meter_max_[i], reserve.meter_max);
+            }
         }
         fighter.id = static_cast<std::uint32_t>(i + 1);
         fighter.x = Fixed::pixels(stage_.spawn[i]);
@@ -613,14 +653,8 @@ Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_
         fighter.face_right = (i == 0) == (stage_.spawn[0] <= stage_.spawn[1]);
         fighter.health = characters_[i].max_health;
         fighter.meter = characters_[i].meter_start;
-        auto& gameplay = characters_[i].gameplay;
-        std::ranges::sort(gameplay.resources, {}, &ResourceDefinition::id);
-        std::ranges::sort(gameplay.abilities, {}, &MovementAbility::id);
-        std::ranges::sort(gameplay.states, {}, &StateDefinition::id);
-        std::ranges::sort(gameplay.transitions, {}, &StateTransition::id);
-        fighter.gameplay.usage.resize(gameplay.abilities.size());
-        fighter.gameplay.state = gameplay_index(gameplay.states, gameplay.initial_state);
-        for (const auto& resource : gameplay.resources) fighter.gameplay.resources.push_back(resource.initial);
+        const auto& gameplay = lead.gameplay;
+        fighter.gameplay = initial_gameplay(lead);
         if (valid_script_name(gameplay.intro_cue)) {
             ScriptName name{};
             std::ranges::copy(gameplay.intro_cue, name.begin());
@@ -630,9 +664,82 @@ Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_
     }
 }
 
+const Character& Match::team_character(std::size_t player, std::size_t member) const {
+    return member == 0 ? characters_.at(player) : reserves_.at(player).at(member - 1);
+}
+
+int Match::member_health(std::size_t player, std::size_t member) const {
+    const auto& team = state_.teams.at(player);
+    return member == team.active ? state_.fighters.at(player).health : team.bench.at(member).health;
+}
+
+bool Match::tag_ready(std::size_t player) const {
+    if (!tag_control_ || state_.result != RoundResult::Fighting || state_.hitstop || state_.super_freeze)
+        return false;
+    const auto& team = state_.teams.at(player);
+    const auto& actor = state_.fighters.at(player);
+    return actor.health && !team.cooldown && actor.y == Fixed::pixels(stage_.ground) &&
+        actor.vertical_speed == zero && !actor.stun && !actor.down && !actor.wake &&
+        actor.attack_slot == no_attack && actor.gameplay.ability == no_attack &&
+        std::ranges::any_of(team.bench, [](const ReserveFighter& member) { return member.health > 0; });
+}
+
+bool Match::tag_in(std::size_t player, bool knockout, TickEvents& events) {
+    auto& team = state_.teams[player];
+    auto& fighter = state_.fighters[player];
+    for (std::size_t offset = 1; offset < team_size(); ++offset) {
+        const auto member = (team.active + offset) % team_size();
+        if (!team.bench[member].health) continue;
+        auto incoming = std::exchange(team.bench[member], {});
+        end_ability(fighter.gameplay);
+        team.bench[team.active] = {fighter.health, fighter.script, std::move(fighter.gameplay)};
+        const auto previous = team.active;
+        team.active = static_cast<std::uint8_t>(member);
+        team.cooldown = static_cast<std::uint16_t>(tag_.cooldown);
+        team.arrival_tick = state_.tick + (knockout && state_.tick != std::numeric_limits<std::uint64_t>::max());
+        FighterState replacement;
+        replacement.id = fighter.id;
+        replacement.x = fighter.x;
+        replacement.y = Fixed::pixels(stage_.ground);
+        replacement.face_right = fighter.face_right;
+        replacement.health = incoming.health;
+        replacement.meter = fighter.meter;
+        replacement.script = incoming.script;
+        replacement.gameplay = std::move(incoming.gameplay);
+        replacement.commands.buffered.resize(character(player).commands.size());
+        fighter = std::move(replacement);
+        feedback_[player].clear();
+        for (auto& projectile : state_.projectiles) if (projectile.id && projectile.owner == player) projectile = {};
+        for (auto& cue : state_.cues) if (cue.id && cue.owner == player) cue = {};
+        events.items[events.count++] = {state_.tick, fighter.id, EventKind::Tagged, Motion::Idle,
+            previous, character(player).name, static_cast<int>(member)};
+        return true;
+    }
+    return false;
+}
+
+RoundResult Match::tag_round_result() const {
+    const auto& fighters = state_.fighters;
+    if (!fighters[0].health || !fighters[1].health) {
+        if (fighters[0].health == fighters[1].health) return RoundResult::Draw;
+        return fighters[0].health ? RoundResult::Player1 : RoundResult::Player2;
+    }
+    if (!stage_.round_seconds || state_.round_ticks < static_cast<unsigned>(stage_.round_seconds) * tick_rate_)
+        return RoundResult::Fighting;
+    std::array<std::int64_t, 2> remaining{}, maximum{};
+    for (std::size_t player = 0; player < fighters.size(); ++player) {
+        for (std::size_t member = 0; member < team_size(); ++member) {
+            remaining[player] += member_health(player, member);
+            maximum[player] += team_character(player, member).max_health;
+        }
+    }
+    const auto a = remaining[0] * maximum[1], b = remaining[1] * maximum[0];
+    return a == b ? RoundResult::Draw : a > b ? RoundResult::Player1 : RoundResult::Player2;
+}
+
 const AnimationFrame* Match::frame(std::size_t player) const {
     const auto& actor = state_.fighters.at(player);
-    const auto& clip = current_clip(characters_.at(player), actor);
+    const auto& clip = current_clip(character(player), actor);
     return clip.frames.empty() ? nullptr : &clip.frames[sample(clip, actor.motion_tick).index];
 }
 
@@ -641,7 +748,7 @@ const Attack* Match::active_attack(std::size_t player) const {
     if (fighter.attack_slot == no_attack || fighter.attack_fresh) {
         return nullptr;
     }
-    const auto& attack = characters_[player].attacks[fighter.attack_slot];
+    const auto& attack = character(player).attacks[fighter.attack_slot];
     const auto tick = fighter.motion_tick;
     return tick >= static_cast<unsigned>(attack.startup) &&
         tick < static_cast<unsigned>(attack.startup + attack.active) ? &attack : nullptr;
@@ -686,6 +793,19 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     }
     const bool frozen = state_.hitstop > 0 || state_.super_freeze > 0;
     auto& fighters = state_.fighters;
+    std::array<bool, 2> tagged{};
+    if (tag_.enabled) {
+        for (std::size_t i = 0; i < fighters.size(); ++i) {
+            auto& team = state_.teams[i];
+            const bool held = tag_control_ && (inputs[i].bits & bit(*tag_control_));
+            const bool was_held = std::exchange(team.tag_held, held);
+            const bool pressed = held && !was_held;
+            if (frozen) continue;
+            if (team.cooldown) --team.cooldown;
+            if (pressed && tag_ready(i))
+                tagged[i] = tag_in(i, false, events);
+        }
+    }
     const bool first_is_left = fighters[0].x == fighters[1].x
         ? fighters[0].face_right : fighters[0].x < fighters[1].x;
     for (std::size_t i = 0; i < inputs.size(); ++i) {
@@ -693,8 +813,10 @@ TickEvents Match::step(const PlayerInputs& inputs) {
         if (!frozen && actor.attack_slot == no_attack && actor.gameplay.ability == no_attack) {
             actor.face_right = (i == 0) == first_is_left;
         }
-        actor.input.record({inputs[i].bits & input_mask(layout_)}, !frozen);
-        sample_commands(actor, characters_[i], rules_, layout_, !frozen);
+        const auto gameplay_mask = input_mask(layout_) & ~(tag_control_ ? bit(*tag_control_) : InputBits{});
+        const auto bits = tagged[i] ? InputBits{} : inputs[i].bits & gameplay_mask;
+        actor.input.record({bits}, !frozen);
+        sample_commands(actor, character(i), rules_, layout_, !frozen);
     }
     if (frozen) {
         if (state_.super_freeze > 0) {
@@ -709,7 +831,7 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     const std::array previous{fighters[0].motion, fighters[1].motion};
     std::array<ScriptResult, 2> script_requests{};
     for (std::size_t i = 0; i < fighters.size(); ++i) {
-        if (characters_[i].script.enabled && fighters[i].script.fault == ScriptFault::None) {
+        if (character(i).script.enabled && fighters[i].script.fault == ScriptFault::None) {
             script_requests[i] = run_character_script(i, ScriptEvent::Tick, events);
         }
     }
@@ -718,20 +840,20 @@ TickEvents Match::step(const PlayerInputs& inputs) {
         unsigned evaluations = 0;
         const auto condition = [&](std::string_view name) {
             if (name.empty()) return true;
-            if (!characters_[i].script.enabled || !characters_[i].script.gameplay ||
+            if (!character(i).script.enabled || !character(i).script.gameplay ||
                 actor.script.fault != ScriptFault::None || evaluations >= 16) return false;
             ++evaluations;
             const auto checked = run_character_script(i, ScriptEvent::GameplayCondition, events, name);
             return checked.state.fault == ScriptFault::None && checked.condition;
         };
         for (auto& usage : actor.gameplay.usage) if (usage.cooldown) --usage.cooldown;
-        transition_state(actor, characters_[i], stage_, layout_, condition);
+        transition_state(actor, character(i), stage_, layout_, condition);
         const auto& opponent = fighters[1 - i];
         const int combo = opponent.stun || opponent.down || opponent.wake ? opponent.combo_hits : 0;
         const auto previous_ability = actor.gameplay.ability;
-        if (start_attack(actor, characters_[i], events, state_.tick, script_requests[i], stage_, layout_, condition,
+        if (start_attack(actor, character(i), events, state_.tick, script_requests[i], stage_, layout_, condition,
                 combo, feedback_[i])) {
-            const auto& move = characters_[i].attacks[actor.attack_slot].advanced;
+            const auto& move = character(i).attacks[actor.attack_slot].advanced;
             schedule_cue(i, actor.attack_slot, CueTrigger::Activation);
             if (move.super_freeze > 0) {
                 state_.super_freeze = std::max(state_.super_freeze, move.super_freeze);
@@ -740,7 +862,7 @@ TickEvents Match::step(const PlayerInputs& inputs) {
             }
         }
         if (actor.gameplay.ability != previous_ability && actor.gameplay.ability != no_attack &&
-            characters_[i].script.enabled && characters_[i].script.gameplay && actor.script.fault == ScriptFault::None) {
+            character(i).script.enabled && character(i).script.gameplay && actor.script.fault == ScriptFault::None) {
             run_character_script(i, ScriptEvent::Movement, events);
         }
     }
@@ -762,7 +884,7 @@ TickEvents Match::step(const PlayerInputs& inputs) {
             actor.combo_scale = 100;
         }
         const bool was_airborne = actor.y > Fixed::pixels(stage_.ground) || actor.vertical_speed > zero;
-        advance_fighter(actor, characters_[i], stage_, rules_, state_.tick == 0);
+        advance_fighter(actor, character(i), stage_, rules_, state_.tick == 0);
         if (was_airborne && actor.y == Fixed::pixels(stage_.ground) && actor.vertical_speed <= zero)
             for (auto& usage : actor.gameplay.usage) usage.spent = 0;
         bound_actor(actor, frame(i), stage_);
@@ -773,10 +895,10 @@ TickEvents Match::step(const PlayerInputs& inputs) {
 
     resolve_contacts(events);
     for (std::size_t i = 0; i < fighters.size(); ++i) {
-        emit_animation(events, state_.tick, fighters[i], characters_[i], previous[i] != fighters[i].motion);
+        emit_animation(events, state_.tick, fighters[i], character(i), previous[i] != fighters[i].motion);
         auto& gameplay = fighters[i].gameplay;
         if (gameplay.ability != no_attack &&
-            gameplay.ability_frame >= characters_[i].gameplay.abilities[gameplay.ability].length()) {
+            gameplay.ability_frame >= character(i).gameplay.abilities[gameplay.ability].length()) {
             end_ability(gameplay);
         }
     }
@@ -784,11 +906,15 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     if (state_.round_ticks != std::numeric_limits<std::uint32_t>::max()) {
         ++state_.round_ticks;
     }
-    state_.result = resolve_round(state_, characters_, stage_, tick_rate_);
+    if (tag_.enabled && tag_.replace_on_ko) {
+        for (std::size_t i = 0; i < fighters.size(); ++i)
+            if (!fighters[i].health) tag_in(i, true, events);
+    }
+    state_.result = tag_.enabled ? tag_round_result() : resolve_round(state_, characters_, stage_, tick_rate_);
     if (state_.result != RoundResult::Fighting) {
         state_.cues = {};
         for (std::size_t i = 0; i < fighters.size(); ++i) {
-            const auto& cue = characters_[i].gameplay.outro_cue;
+            const auto& cue = character(i).gameplay.outro_cue;
             if (valid_script_name(cue)) {
                 ScriptName name{};
                 std::ranges::copy(cue, name.begin());
@@ -815,8 +941,8 @@ ScriptResult Match::run_character_script(std::size_t player, ScriptEvent event, 
     const ScriptContext context{event, state_.round_ticks, fighter.id, opponent.id,
         fighter.health, opponent.health, fighter.meter, fighter.commands.recent(0),
         fighter.input.held(), fighter.input.pressed(), motion_names[static_cast<std::size_t>(fighter.motion)], cue,
-        &layout_, &characters_[player], &fighter.gameplay};
-    auto result = run_script(characters_[player].script, context, fighter.script, state_.rng);
+        &layout_, &character(player), &fighter.gameplay};
+    auto result = run_script(character(player).script, context, fighter.script, state_.rng);
     fighter.script = result.state;
     state_.rng = result.rng;
     if (fighter.script.fault != ScriptFault::None) {

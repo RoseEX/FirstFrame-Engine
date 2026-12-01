@@ -153,7 +153,7 @@ int game_integer(const Json& data, const char* field, int fallback, int low, int
     return static_cast<int>(number);
 }
 
-GameSettings read_game(const Json& data, const Project& project) {
+GameSettings read_game(const Json& data, const Project& project, int schema) {
     GameSettings game;
     const auto display = data.value("display", Json::object());
     auto& d = game.display;
@@ -211,6 +211,15 @@ GameSettings read_game(const Json& data, const Project& project) {
     game.effects_volume = game_integer(audio, "effectsVolume", 85, 0, 100);
     game.hit_sound = audio.value("hitSound", std::string{});
     game.block_sound = audio.value("blockSound", std::string{});
+    if (schema >= 10) {
+        const auto tag = data.value("tagTeam", Json::object());
+        game.tag.enabled = tag.value("enabled", false);
+        game.tag.size = game_integer(tag, "size", 2, 2, max_team_members);
+        game.tag.manual = tag.value("manual", true);
+        game.tag.replace_on_ko = tag.value("replaceOnKO", true);
+        game.tag.cooldown = game_integer(tag, "cooldown", 180, 0, max_tag_cooldown);
+        game.tag.action = tag.value("action", std::string(built_in_tag_action));
+    }
     return game;
 }
 
@@ -235,14 +244,159 @@ void write_game(Json& document, const GameSettings& game) {
     data.update(Json{{"display", display}, {"ui", ui}, {"audio", audio}, {"tickRate", game.tick_rate},
         {"roundSeconds", game.round_seconds}, {"roundsToWin", game.rounds_to_win},
         {"roster", game.roster}, {"stages", game.stages}});
+    if (game.tag != TagRules{} || data.contains("tagTeam")) {
+        auto tag = data.value("tagTeam", Json::object());
+        tag.update(Json{{"enabled", game.tag.enabled}, {"size", game.tag.size}, {"manual", game.tag.manual},
+            {"replaceOnKO", game.tag.replace_on_ko}, {"cooldown", game.tag.cooldown}, {"action", game.tag.action}});
+        data["tagTeam"] = std::move(tag);
+    }
     document["game"] = std::move(data);
+}
+
+template<class Definition, std::size_t N>
+StandardLinks read_standard_links(const Json& data, const std::vector<Definition>& definitions,
+    const std::array<std::string_view, N>& names) {
+    if (!data.is_object() || data.size() > definitions.size())
+        throw std::runtime_error("Invalid project default links.");
+    StandardLinks links;
+    for (const auto& [id, values] : data.items()) {
+        if (std::ranges::find(definitions, id, &Definition::id) == definitions.end() || !values.is_array())
+            throw std::runtime_error("A project default link refers to an unknown item.");
+        unsigned mask = 0;
+        for (const auto& value : values) {
+            const auto field = std::ranges::find(names, value.get<std::string>());
+            if (field == names.end()) throw std::runtime_error("Unknown project default property.");
+            const auto bit = 1u << (field - names.begin());
+            if (mask & bit) throw std::runtime_error("A project default link repeats a property.");
+            mask |= bit;
+        }
+        set_standard_links(links, id, mask);
+    }
+    return links;
+}
+
+template<std::size_t N>
+Json write_standard_links(const StandardLinks& links, const std::array<std::string_view, N>& names) {
+    auto data = Json::object();
+    for (const auto& [id, mask] : links) {
+        auto values = Json::array();
+        for (unsigned field = 0; field < N; ++field)
+            if (mask & (1u << field)) values.push_back(names[field]);
+        if (!values.empty()) data[id] = std::move(values);
+    }
+    return data;
+}
+
+ProjectStandards read_standards(const Json& data, const Project& project) {
+    ProjectStandards standards;
+    auto& ch = standards.character;
+    const auto character = data.value("character", Json::object());
+    ch.health = game_integer(character, "health", ch.health, 1, 10000);
+    ch.meter_max = game_integer(character, "meterMax", ch.meter_max, 0, 10000);
+    ch.meter_start = game_integer(character, "meterStart", ch.meter_start, 0, ch.meter_max);
+    ch.wake_up = game_integer(character, "wakeUp", ch.wake_up, 0, 600);
+    const auto movement = character.value("movement", Json::object());
+    ch.movement.forward = Fixed::raw(game_integer(movement, "forward", ch.movement.forward.bits(), 0, 64 * Fixed::scale));
+    ch.movement.backward = Fixed::raw(game_integer(movement, "backward", ch.movement.backward.bits(), 0, 64 * Fixed::scale));
+    ch.movement.jump = Fixed::raw(game_integer(movement, "jump", ch.movement.jump.bits(), 0, 64 * Fixed::scale));
+    ch.movement.gravity = Fixed::raw(game_integer(movement, "gravity", ch.movement.gravity.bits(), 1, 32 * Fixed::scale));
+    auto& stage = standards.stage;
+    const auto values = data.value("stage", Json::object());
+    stage.left = game_integer(values, "left", stage.left, -4096, 3840);
+    stage.right = game_integer(values, "right", stage.right, stage.left + 256, 4096);
+    stage.ground = game_integer(values, "ground", stage.ground, -1024, 1024);
+    stage.camera_left = game_integer(values, "cameraLeft", stage.camera_left, stage.left, stage.right);
+    stage.camera_right = game_integer(values, "cameraRight", stage.camera_right, stage.camera_left, stage.right);
+    stage.spawn[0] = game_integer(values, "firstSpawn", stage.spawn[0], stage.left + 12, stage.right - 12);
+    stage.spawn[1] = game_integer(values, "secondSpawn", stage.spawn[1], stage.left + 12, stage.right - 12);
+    stage.round_seconds = game_integer(values, "roundTime", stage.round_seconds, 0, 999);
+    stage.camera_zoom = game_integer(values, "zoom", stage.camera_zoom, 25, 300);
+    stage.camera_offset = game_integer(values, "cameraOffset", stage.camera_offset, -240, 240);
+    stage.parallax = game_integer(values, "parallax", stage.parallax, 0, 200);
+    standards.character_links = read_standard_links(data.value("characterLinks", Json::object()),
+        project.characters, character_standard_names);
+    standards.stage_links = read_standard_links(data.value("stageLinks", Json::object()), project.stages, stage_standard_names);
+    return standards;
+}
+
+void write_standards(Json& document, const ProjectStandards& standards) {
+    if (standards == ProjectStandards{} && !document.contains("standards")) return;
+    auto data = document.value("standards", Json::object());
+    const auto& ch = standards.character;
+    auto character = data.value("character", Json::object());
+    auto movement = character.value("movement", Json::object());
+    movement.update(Json{{"forward", ch.movement.forward.bits()}, {"backward", ch.movement.backward.bits()},
+        {"jump", ch.movement.jump.bits()}, {"gravity", ch.movement.gravity.bits()}});
+    character.update(Json{{"health", ch.health}, {"meterMax", ch.meter_max}, {"meterStart", ch.meter_start},
+        {"wakeUp", ch.wake_up}, {"movement", movement}});
+    const auto& stage = standards.stage;
+    auto stage_data = data.value("stage", Json::object());
+    stage_data.update(Json{{"left", stage.left}, {"right", stage.right}, {"ground", stage.ground},
+        {"cameraLeft", stage.camera_left}, {"cameraRight", stage.camera_right}, {"firstSpawn", stage.spawn[0]},
+        {"secondSpawn", stage.spawn[1]}, {"roundTime", stage.round_seconds}, {"zoom", stage.camera_zoom},
+        {"cameraOffset", stage.camera_offset}, {"parallax", stage.parallax}});
+    data.update(Json{{"character", character}, {"stage", stage_data},
+        {"characterLinks", write_standard_links(standards.character_links, character_standard_names)},
+        {"stageLinks", write_standard_links(standards.stage_links, stage_standard_names)}});
+    document["standards"] = std::move(data);
+}
+
+void write_asset_library(Json& document, const Project& project) {
+    if (!project.asset_labels.empty() || document.contains("assetLabels"))
+        document["assetLabels"] = project.asset_labels;
+    if (!project.asset_folders.empty() || document.contains("assetFolders")) {
+        const auto previous = document.value("assetFolders", Json::object());
+        auto folders = Json::object();
+        for (const auto& [id, folder] : project.asset_folders) {
+            auto row = previous.value(id, Json::object());
+            row.update(Json{{"name", folder.name}, {"parent", folder.parent}});
+            folders[id] = std::move(row);
+        }
+        document["assetFolders"] = std::move(folders);
+    }
+    if (!project.asset_locations.empty() || document.contains("assetLocations"))
+        document["assetLocations"] = project.asset_locations;
+}
+
+void read_asset_folders(const Json& document, Project& project) {
+    const auto folders = document.value("assetFolders", Json::object());
+    if (!folders.is_object() || folders.size() > max_asset_folders)
+        throw std::runtime_error("Invalid asset folders.");
+    std::set<std::pair<std::string, std::string>> names;
+    for (const auto& [id, row] : folders.items()) {
+        if (!valid_object_id(id) || !row.is_object()) throw std::runtime_error("Invalid asset folder.");
+        AssetFolder folder{row.at("name").get<std::string>(), row.value("parent", std::string{})};
+        if (!valid_asset_folder_name(folder.name) || !names.emplace(folder.parent, folder.name).second)
+            throw std::runtime_error("Asset folders need distinct names within each parent.");
+        project.asset_folders.emplace(id, std::move(folder));
+    }
+    std::set<std::string_view> checked;
+    for (const auto& [id, folder] : project.asset_folders) {
+        std::set<std::string_view> seen;
+        std::string_view current = id;
+        while (!current.empty() && !checked.contains(current)) {
+            const auto next = project.asset_folders.find(current);
+            if (next == project.asset_folders.end() || !seen.insert(current).second)
+                throw std::runtime_error("An asset folder has a missing or circular parent.");
+            current = next->second.parent;
+        }
+        checked.insert(seen.begin(), seen.end());
+    }
+    const auto locations = document.value("assetLocations", Json::object());
+    if (!locations.is_object() || locations.size() > 16384) throw std::runtime_error("Invalid asset folder assignments.");
+    for (const auto& [path, value] : locations.items()) {
+        const auto folder = value.get<std::string>();
+        if (!path.starts_with("assets/") || path.size() > 8192 || !project.asset_folders.contains(folder))
+            throw std::runtime_error("An asset is assigned to an invalid folder.");
+        project.asset_locations.emplace(path, folder);
+    }
 }
 
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
     if (!schema.is_number_integer() ||
         (schema != 1 && schema != 2 && schema != 3 && schema != 4 && schema != 5 && schema != 6 &&
-            schema != 7 && schema != project_schema_version)) {
+            schema != 7 && schema != 8 && schema != 9 && schema != 10 && schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
     Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}, {}};
@@ -268,7 +422,22 @@ Project decode(const Json& document) {
                     throw std::runtime_error("A state transition references a missing input action.");
         }
     }
-    if (schema >= 8) project.game = read_game(document.value("game", Json::object()), project);
+    if (schema >= 8) project.game = read_game(document.value("game", Json::object()), project, schema.get<int>());
+    if (schema >= 11) project.standards = read_standards(document.value("standards", Json::object()), project);
+    if (schema >= 11 && document.contains("assetLabels")) {
+        const auto& labels = document.at("assetLabels");
+        if (!labels.is_object() || labels.size() > 16384) throw std::runtime_error("Invalid asset labels.");
+        for (const auto& [asset, value] : labels.items()) {
+            const auto label = value.get<std::string>();
+            if (!asset.starts_with("assets/") || asset.size() > 8192 ||
+                label.empty() || label.size() > 140 || label.find_first_of("\r\n\t") != label.npos ||
+                label.find('\0') != label.npos)
+                throw std::runtime_error("Invalid asset label or path.");
+            project.asset_labels.emplace(asset, label);
+        }
+    }
+    if (schema >= 11) read_asset_folders(document, project);
+    if (project.game.tag.enabled && project.game.tag.manual) match_layout(project);
     validate(project);
     return project;
 }
@@ -328,6 +497,11 @@ fs::path path_from_utf8(const std::string& value) {
 std::string path_to_utf8(const fs::path& path) {
     const auto value = path.u8string();
     return {value.begin(), value.end()};
+}
+
+bool valid_asset_folder_name(std::string_view name) {
+    return !name.empty() && name.size() <= 100 && name.find_first_not_of(' ') != name.npos &&
+        name.find_first_of("/\\\r\n\t") == name.npos && name.find('\0') == name.npos;
 }
 
 static fs::path asset_path(const fs::path& manifest, const std::string& relative, const char* extension) {
@@ -396,6 +570,7 @@ void export_game(const fs::path& manifest, const fs::path& runtime, const fs::pa
         for (const auto& frame : clip.frames) if (!frame.sprite.empty()) sprites.insert(frame.sprite);
     };
     for (const auto& character : project.characters) {
+        if (!character.portrait.empty()) sprites.insert(character.portrait);
         for (const auto& animation : character.animations) clip_assets(animation);
         for (const auto& animation : character.custom_animations) clip_assets(animation.clip);
     }
@@ -440,6 +615,8 @@ void create_project(const fs::path& manifest, const Project& project) {
         {"stageDefinitions", write_stages(project.stages, Json::array())}};
     write_layout(document, project.actions);
     write_game(document, project.game);
+    write_standards(document, project.standards);
+    write_asset_library(document, project);
     decode(document);
     write_document(manifest, document, false);
 }
@@ -447,6 +624,39 @@ void create_project(const fs::path& manifest, const Project& project) {
 Project load_project(const fs::path& manifest) {
     validate_path(manifest);
     return decode(read_document(manifest));
+}
+
+InputLayout match_layout(const Project& project) {
+    auto layout = project.actions;
+    const auto& tag = project.game.tag;
+    if (!tag.enabled || !tag.manual || find_action(layout, tag.action)) return layout;
+    if (tag.action != built_in_tag_action)
+        throw std::runtime_error("Choose an existing action or the dedicated Tag action.");
+    if (layout.empty()) {
+        layout = {{"L", "Light", {"F", "Keypad 1"}, "west"}, {"M", "Medium", {"G", "Keypad 2"}, "north"},
+            {"H", "Heavy", {"H", "Keypad 3"}, "east"}, {"S", "Special", {"J", "Keypad 4"}, "south"}};
+    }
+    if (layout.size() == action_capacity)
+        throw std::runtime_error("The action layout is full. Choose an existing action for manual tags.");
+    layout.push_back({built_in_tag_action, "Tag", {"L", "Keypad 5"}, "leftshoulder"});
+    return layout;
+}
+
+Match project_match(const Project& project, const TeamSelection& selection, std::size_t stage,
+    InputRules rules, std::uint32_t seed) {
+    std::array leads{project.standards.resolve(project.characters.at(selection[0][0])),
+        project.standards.resolve(project.characters.at(selection[1][0]))};
+    ReserveLineups reserves;
+    const auto& tag = project.game.tag;
+    if (tag.enabled) {
+        if (tag.size < 2 || tag.size > static_cast<int>(max_team_members))
+            throw std::runtime_error("Tag teams need two or three fighters.");
+        for (std::size_t side = 0; side < leads.size(); ++side)
+            for (int member = 1; member < tag.size; ++member)
+                reserves[side].push_back(project.standards.resolve(project.characters.at(selection[side][member])));
+    }
+    return Match(std::move(leads), rules, seed, project.game.match_stage(project.standards.resolve(project.stages.at(stage))),
+        match_layout(project), project.game.tick_rate, tag, std::move(reserves));
 }
 
 namespace {
@@ -541,9 +751,20 @@ Json update_project(Json document, const Project& project) {
         for (const auto& stage : document.value("stageDefinitions", Json::array()))
             if (stage.contains("presentation")) throw std::runtime_error("A legacy stage already uses presentation.");
     }
+    if (document["schemaVersion"] >= 8 && document["schemaVersion"] < 10 &&
+        document.value("game", Json::object()).contains("tagTeam"))
+        throw std::runtime_error("A legacy project already uses the reserved tagTeam field.");
+    if (document["schemaVersion"] < 11 && (document.contains("standards") || document.contains("assetLabels") ||
+        document.contains("assetFolders") || document.contains("assetLocations")))
+        throw std::runtime_error("A legacy project already uses a reserved standards or asset library field.");
+    if (document["schemaVersion"] < 11 && std::ranges::any_of(previous, [](const Json& definition) {
+        return definition.contains("portrait");
+    })) throw std::runtime_error("A legacy character already uses the reserved portrait field.");
     document["schemaVersion"] = project_schema_version;
     write_layout(document, project.actions);
     write_game(document, project.game);
+    write_standards(document, project.standards);
+    write_asset_library(document, project);
     document["characterDefinitions"] = write_characters(project.characters, previous);
     document["stageDefinitions"] = write_stages(project.stages, document.value("stageDefinitions", Json::array()));
     decode(document);

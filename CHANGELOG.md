@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.0.017
+
+- Show attack timing as a single scrollable row of numbered simulation-frame boxes.
+- Add deletion controls for attacks, characters, stages, animations, gameplay definitions, and asset folders.
+
+## 0.0.016
+
+- Give Studio workspace navigation its own widget IDs so the Animation page button and clip picker can share a label.
+
+## 0.0.015
+
+- Organize Studio into five workspaces with a branded toolbar, docking presets, a command palette, and persistent appearance preferences.
+- Add project and character creation wizards, shared character and stage standards, individual overrides, and undoable bulk linking.
+- Improve timeline and collision editing, add attack templates and frame data, and support directional command recording.
+- Add asset thumbnails, labels, drag-and-drop, portrait assignment, and navigable project validation findings.
+- Create and rename nested asset library folders and move PNGs between them.
+
+## 0.0.014
+
+- Add an optional two- or three-fighter Tag Team mode with team lineup selection, manual tags, and knockout replacement.
+- Share meter across each side while preserving individual fighter health, resources, and script state in deterministic snapshots.
+
+## 0.0.013
+
+- Start new commands with no destination. Assign an attack or movement ability with one selector, or save the command unassigned.
+
+## 0.0.012
+
+- Give the Studio workspace a wider canvas, scalable type, and a Project Settings shortcut.
+- Open the sprite-sheet importer from an empty animation or directly from Assets. Preview the grid and configure margins, spacing, frame order, timing, and pivot.
+- Separate sprite crop and collision box field IDs. Add viewport panning and per-frame pivot presets.
+
+## 0.0.011
+
+- Add per-project display settings and fixed simulation rates, with pixel-art presets, filtering and fullscreen.
+- Extend the Stage editor with camera composition, parallax, foreground art and music.
+- Configure runtime menus, character and stage selection, round rules, HUD, hit effects and audio in Studio.
+- Export a runnable folder containing Runtime and referenced assets.
+- Keep Actions text fields focused while editing action names and defaults.
+
+## 0.0.010
+
+- Add project-defined input layouts, stable custom attacks, contextual command assignments, chords and ordered inputs.
+- Author movement abilities, resources, states, alternate movesets, and combat transitions in Studio.
+- Add custom animations, sprite-sheet slicing, timeline reordering, and command decision diagnostics.
+- Extend the Lua gameplay API and Runtime controls. Add schema 7 and custom gameplay snapshots while retaining the legacy snapshot format.
+
 ## 0.0.009
 
 - Refresh Studio with docked authoring panels, a searchable PNG list, project navigation, and quick Play.

@@ -112,6 +112,8 @@ void MatchView::configure(const GameSettings& settings) {
 void MatchView::advance_effects(std::span<const MatchEvent> events) {
     for (auto& time : hit_flash_) time = std::max(0, time - 1);
     for (const auto& event : events) {
+        if (event.kind == EventKind::Tagged && event.actor >= 1 && event.actor <= 2)
+            hit_flash_[event.actor - 1] = 0;
         if (event.target >= 1 && event.target <= 2 &&
             (event.kind == EventKind::Hit || event.kind == EventKind::CounterHit || event.kind == EventKind::Blocked))
             hit_flash_[event.target - 1] = 8;
@@ -195,13 +197,32 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
             const float hp = std::clamp(fraction, 0.0f, 1.0f) * bar_width;
             fill(renderer_, {i == 0 ? bar_x : bar_x + bar_width - hp, 26, hp, 18}, teams[i]);
             text_at(renderer_, bar_x, 51, match.character(i).name.substr(0, 34) + "  " + std::to_string(actor.health));
-            const auto max_meter = match.character(i).meter_max;
+            const auto max_meter = match.meter_max(i);
             if (max_meter > 0) {
                 const float meter = 150.0f * actor.meter / max_meter;
                 const float meter_x = i == 0 ? bar_x : bar_x + bar_width - 150;
                 fill(renderer_, {meter_x, 66, 150, 6}, {14, 21, 33, 255});
                 fill(renderer_, {i == 0 ? meter_x : meter_x + 150 - meter, 66, meter, 6},
                     {255, 215, 106, 255});
+            }
+            if (match.team_size() > 1) {
+                const auto& team = state.teams[i];
+                const auto slot_width = (bar_width - 5) / static_cast<float>(match.team_size() - 1);
+                std::size_t bench = 0;
+                for (std::size_t member = 0; member < match.team_size(); ++member) {
+                    if (member == team.active) continue;
+                    const auto x = bar_x + static_cast<float>(bench++) * (slot_width + 5);
+                    const auto health = static_cast<float>(match.member_health(i, member)) /
+                        match.team_character(i, member).max_health;
+                    fill(renderer_, {x, 74, slot_width, 5}, {14, 21, 33, 255});
+                    fill(renderer_, {x, 74, slot_width * health, 5}, {130, 173, 167, 255});
+                }
+                if (match.tag_rules().manual) {
+                    if (team.cooldown || match.tag_ready(i)) {
+                        const auto label = team.cooldown ? std::to_string(team.cooldown) : "TAG";
+                        text_at(renderer_, width / 2.0f + (i == 0 ? -88 : 48), 67, label);
+                    }
+                }
             }
             const auto& opponent = state.fighters[1 - i];
             if (opponent.combo_hits > 1) {

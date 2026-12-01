@@ -321,7 +321,8 @@ void read_commands(Character& character, const Json& combat, int schema) {
         command.id = checked_id(row, ids);
         command.name = string_field(row.at("name"), 100, true);
         command.button = read_choice<std::uint8_t>(row, "button", action_names);
-        command.target = read_choice<std::uint8_t>(row, "target", action_names);
+        command.target = schema >= 9 && row.at("target") == "None" ?
+            no_command_target : read_choice<std::uint8_t>(row, "target", action_names);
         command.priority = setting(row, "priority", 0, -1000, 1000);
         command.motion_ticks = setting(row, "motionTicks", 18, 1, 60);
         command.end_grace = setting(row, "endGrace", 3, 0, 12);
@@ -386,7 +387,8 @@ Json update_commands(const std::vector<Command>& commands, const Json& old_rows)
     for (const auto& command : commands) {
         auto row = previous_object(index, command.id);
         row.update(Json{{"id", command.id}, {"name", command.name}, {"button", action_names.at(command.button)},
-            {"target", action_names.at(command.target)}, {"priority", command.priority}, {"motion", command.motion},
+            {"target", command.target == no_command_target ? "None" : action_names.at(command.target)},
+            {"priority", command.priority}, {"motion", command.motion},
             {"motionTicks", command.motion_ticks}, {"endGrace", command.end_grace},
             {"chargeDirection", command.charge_direction}, {"chargeTicks", command.charge_ticks}});
         if (command.extended() || command.permissive || row.contains("input")) {
@@ -640,6 +642,7 @@ std::vector<Character> read_characters(const Json& definitions, int schema) {
         Character character;
         character.id = checked_id(data, ids);
         character.name = string_field(data.at("name"), 100, true);
+        if (schema >= 11) character.portrait = string_field(data.value("portrait", Json("")), 8192, false);
         const auto& movement = data.at("movement");
         const int unit = static_cast<int>(Fixed::scale);
         character.movement = {
@@ -724,6 +727,7 @@ Json write_characters(const std::vector<Character>& characters, const Json& prev
         auto updated = previous_object(index, character.id);
         updated["id"] = character.id;
         updated["name"] = character.name;
+        if (!character.portrait.empty() || updated.contains("portrait")) updated["portrait"] = character.portrait;
         auto& move = updated["movement"];
         if (move.is_null()) {
             move = Json::object();

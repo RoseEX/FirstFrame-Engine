@@ -120,6 +120,66 @@ TEST_CASE("Attacks can use mirrored boxes attached only to active artwork") {
     CHECK(match.state().fighters[0].stun == attack.hitstun);
 }
 
+TEST_CASE("Tag teams share meter and restore a switched lineup and input latch") {
+    auto leads = roster();
+    leads[0].id = "lead";
+    leads[0].meter_max = 100;
+    leads[0].meter_start = 35;
+    auto reserve = leads[0];
+    reserve.id = "reserve";
+    reserve.meter_max = 200;
+    reserve.meter_start = 170;
+    reserve.max_health = 500;
+    ReserveLineups reserves{{{reserve}, {leads[1]}}};
+    TagRules tag;
+    tag.enabled = true;
+    tag.cooldown = 2;
+    tag.action = "M";
+    Match match(leads, {}, 1, arena(), {}, 60, tag, reserves);
+    CHECK(has(match.step({press(Control::Medium), {}}), EventKind::Tagged));
+    CHECK(match.character(0).id == "reserve");
+    CHECK(match.state().fighters[0].health == 500);
+    CHECK(match.state().fighters[0].meter == 35);
+    CHECK(match.meter_max(0) == 200);
+    const auto saved = match.snapshot();
+    Match restored(leads, {}, 1, arena(), {}, 60, tag, reserves);
+    REQUIRE(restored.restore(saved));
+    CHECK(restored.snapshot() == saved);
+    CHECK_FALSE(has(restored.step({press(Control::Medium), {}}), EventKind::Tagged));
+    restored.step({});
+    CHECK(has(restored.step({press(Control::Medium), {}}), EventKind::Tagged));
+    CHECK(restored.character(0).id == "lead");
+    CHECK(restored.state().fighters[0].meter == 35);
+}
+
+TEST_CASE("A knockout brings in the next living fighter when configured") {
+    auto leads = roster();
+    leads[0].attacks[0].startup = 0;
+    leads[1].max_health = 20;
+    auto reserve = leads[1];
+    reserve.id = "reserve";
+    reserve.max_health = 600;
+    ReserveLineups reserves{{{leads[0]}, {reserve}}};
+    TagRules tag;
+    tag.enabled = true;
+    tag.manual = false;
+    Match match(leads, {}, 1, arena(), {}, 60, tag, reserves);
+    const auto result = match.step({press(Control::Light), {}});
+    CHECK(has(result, EventKind::Tagged));
+    CHECK_FALSE(has(result, EventKind::RoundEnded));
+    CHECK(match.character(1).id == "reserve");
+    CHECK(match.member_health(1, 0) == 0);
+    CHECK(match.member_health(1, 1) == 600);
+    Match restored(leads, {}, 1, arena(), {}, 60, tag, reserves);
+    REQUIRE(restored.restore(match.snapshot()));
+    CHECK(restored.state() == match.state());
+
+    tag.replace_on_ko = false;
+    Match no_replacement(leads, {}, 1, arena(), {}, 60, tag, reserves);
+    CHECK(has(no_replacement.step({press(Control::Light), {}}), EventKind::RoundEnded));
+    CHECK(no_replacement.state().result == RoundResult::Player1);
+}
+
 TEST_CASE("A custom priority selects the opening move from simultaneously pressed actions") {
     auto characters = roster();
     characters[0].attack_priority = {3, 2, 1, 0};

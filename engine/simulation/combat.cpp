@@ -56,12 +56,12 @@ struct Contact {
 }
 
 WorldRect Match::projectile_box(const ProjectileState& projectile) const {
-    const auto& attack = characters_[projectile.owner].attacks[projectile.attack_slot];
+    const auto& attack = character(projectile.owner).attacks[projectile.attack_slot];
     return place_box(attack.hitbox, projectile.x, projectile.y, projectile.face_right);
 }
 
 void Match::schedule_cue(std::size_t player, MoveIndex slot, CueTrigger trigger) {
-    const auto& cue = characters_[player].attacks[slot].advanced.cue;
+    const auto& cue = character(player).attacks[slot].advanced.cue;
     if (cue.trigger == trigger) {
         queue_cue(player, slot, cue.delay);
     }
@@ -94,12 +94,12 @@ void Match::emit_cues(TickEvents& events) {
         *next = {};
         const auto owner = scheduled.owner;
         const auto& actor = state_.fighters[owner];
-        const auto& script = characters_[owner].script;
+        const auto& script = character(owner).script;
         const auto can_script = [&] {
             return script.enabled && script.cinematics && actor.script.fault == ScriptFault::None;
         };
         const auto name = scheduled.attack_slot == no_attack ? script_name(scheduled.script_name) :
-            std::string_view(characters_[owner].attacks[scheduled.attack_slot].advanced.cue.name);
+            std::string_view(character(owner).attacks[scheduled.attack_slot].advanced.cue.name);
         if (can_script() && !run_character_script(owner, ScriptEvent::CinematicCondition, events, name).condition) {
             continue;
         }
@@ -140,7 +140,7 @@ void Match::resolve_contacts(TickEvents& events) {
         }
         const auto before = projectile_box(shot);
         prior_x[k] = shot.x;
-        const auto speed = Fixed::pixels(characters_[shot.owner].attacks[shot.attack_slot].advanced.projectile_speed);
+        const auto speed = Fixed::pixels(character(shot.owner).attacks[shot.attack_slot].advanced.projectile_speed);
         shot.x = shot.x + (shot.face_right ? speed : zero - speed);
         --shot.remaining;
         const auto after = projectile_box(shot);
@@ -151,7 +151,7 @@ void Match::resolve_contacts(TickEvents& events) {
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         const auto& actor = fighters[i];
         const auto& defender = fighters[1 - i];
-        if (invulnerable(defender, characters_[1 - i])) {
+        if (invulnerable(defender, character(1 - i))) {
             continue;
         }
         const auto hurts = collision_boxes(1 - i, BoxKind::Hurt);
@@ -185,23 +185,23 @@ void Match::resolve_contacts(TickEvents& events) {
         if (auto& hit = contacts[i]) {
             hit->scripted_attack = hit->projectile == max_projectiles ? actor.scripted_attack :
                 projectiles[hit->projectile].scripted_attack;
-            const auto& move = characters_[i].attacks[hit->slot].advanced;
-            const auto* armor = current_attack(defender, characters_[1 - i]);
+            const auto& move = character(i).attacks[hit->slot].advanced;
+            const auto* armor = current_attack(defender, character(1 - i));
             hit->blocked = move.kind != AttackKind::Throw && guarding(defender, stage_, rules_, move.guard, hit->push_right);
             hit->armored = !hit->blocked && move.kind != AttackKind::Throw && defender.armor > 0 &&
                 armor && armor->armor.contains(defender.motion_tick);
             hit->counter = !hit->blocked && !hit->armored && armor && defender.motion_tick <
-                static_cast<unsigned>(characters_[1 - i].attacks[defender.attack_slot].startup);
+                static_cast<unsigned>(character(1 - i).attacks[defender.attack_slot].startup);
         }
     }
 
     const auto is_throw = [&](std::size_t player) {
-        return contacts[player] && characters_[player].attacks[contacts[player]->slot].advanced.kind == AttackKind::Throw;
+        return contacts[player] && character(player).attacks[contacts[player]->slot].advanced.kind == AttackKind::Throw;
     };
     if (is_throw(0) && is_throw(1)) {
         for (std::size_t i = 0; i < fighters.size(); ++i) {
             fighters[i].attack_connected = true;
-            state_.hitstop = std::max(state_.hitstop, characters_[i].attacks[contacts[i]->slot].hitstop);
+            state_.hitstop = std::max(state_.hitstop, character(i).attacks[contacts[i]->slot].hitstop);
             contacts[i].reset();
         }
         events.items[events.count++] = {state_.tick, fighters[0].id, EventKind::ThrowClash,
@@ -237,9 +237,9 @@ void Match::resolve_contacts(TickEvents& events) {
         }
         auto& attacker = fighters[i];
         auto& defender = fighters[1 - i];
-        const auto& attack = characters_[i].attacks[hit->slot];
+        const auto& attack = character(i).attacks[hit->slot];
         const auto& move = attack.advanced;
-        const auto& character = characters_[i];
+        const auto& character = this->character(i);
         const auto stats = hit->scripted_attack.value_or(ScriptAttack{attack.damage, attack.hitstun, attack.knockback});
         const int base_damage = stats.damage + (hit->counter ? move.counter_damage : 0);
         const int scale = std::clamp(100 - defender.combo_hits * character.combo_decay,
@@ -248,7 +248,7 @@ void Match::resolve_contacts(TickEvents& events) {
         const int damage = hit->blocked ? 0 : std::min(defender.health,
             hit->armored ? base_damage : scaled_damage);
         defender.health -= damage;
-        attacker.meter = std::min(characters_[i].meter_max, attacker.meter + move.meter_gain);
+        attacker.meter = std::min(meter_max(i), attacker.meter + move.meter_gain);
         state_.hitstop = std::max(state_.hitstop, attack.hitstop);
         const bool absorbed = hit->armored && defender.health > 0;
         if (!hit->blocked && !absorbed) {
@@ -281,7 +281,7 @@ void Match::resolve_contacts(TickEvents& events) {
             }
             defender.knockback = hit->push_right ? velocity : zero - velocity;
             defender.down = hit->blocked ? 0 : move.knockdown;
-            defender.wake = defender.down > 0 ? characters_[1 - i].wake_up : 0;
+            defender.wake = defender.down > 0 ? this->character(1 - i).wake_up : 0;
             if (defender.down > 0) {
                 defender.stun = 0;
             }

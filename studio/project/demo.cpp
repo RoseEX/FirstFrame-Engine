@@ -204,7 +204,7 @@ Character character(const std::string& sheet, bool warm) {
 }
 }
 
-Project create_demo(const fs::path& manifest) {
+Project create_demo(const fs::path& manifest, Project project) {
     if (manifest.extension() != ".ffproject" || fs::exists(manifest)) {
         throw std::runtime_error("Choose a new .ffproject filename for the demonstration.");
     }
@@ -212,7 +212,8 @@ Project create_demo(const fs::path& manifest) {
         throw std::runtime_error("Choose an existing folder for the demonstration.");
     }
     CreatedAssets assets;
-    Project project{new_object_id(), "Rooftop Relay", {}, {}};
+    if (project.id.empty()) project.id = new_object_id();
+    if (project.name.empty()) project.name = "Rooftop Relay";
     project.characters.push_back(character(assets.save(manifest, fighters(false).get()), false));
     project.characters.push_back(character(assets.save(manifest, fighters(true).get()), true));
     Stage stage;
