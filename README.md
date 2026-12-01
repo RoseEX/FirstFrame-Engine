@@ -26,7 +26,7 @@ FirstFrame Engine is a specialized traditional 2D fighting game engine designed 
 The goal is simple: make traditional fighting game development accessible to everyone, from first-time creators to experienced developers. Standard gameplay mechanics should require no programming, with optional Lua scripting for advanced customization.
 
 > [!NOTE]
-> FirstFrame is in early development. All features and technology choices below describe the proposed direction, not currently available functionality.
+> FirstFrame is in early development. The `dev` branch has a dockable Studio with character, animation, collision, attack, command, Lua, and stage tools, plus local two-player playtesting and a standalone Runtime. Online multiplayer is planned.
 
 ## Planned features
 
@@ -96,22 +96,23 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 
 ## Roadmap
 
-![Progress](https://img.shields.io/badge/PHASES_COMPLETED-0%2F12-ED4545?style=flat-square)
-
 | Phase | Milestone | Status |
-| :---: | :--- | :---: |
-| 00 | Project foundation | ⬜ Planned |
-| 01 | Deterministic simulation core | ⬜ Planned |
-| 02 | First playable prototype | ⬜ Planned |
-| 03 | Combat foundation | ⬜ Planned |
-| 04 | Advanced combat and input commands | ⬜ Planned |
-| 05 | Data-driven characters | ⬜ Planned |
-| 06 | Editor foundation | ⬜ Planned |
-| 07 | Character creation suite | ⬜ Planned |
-| 08 | Game creation suite | ⬜ Planned |
-| 09 | Game modes, AI and replays | ⬜ Planned |
-| 10 | Rollback multiplayer, matchmaking and dedicated servers | ⬜ Planned |
-| 11 | Distribution and documentation | ⬜ Planned |
+| :---: | :--- | :--- |
+| 00 | Engine and Studio foundation | Implemented on `dev` |
+| 01 | Deterministic simulation and character tools | Implemented on `dev` |
+| 02 | Playable combat and game creation | Implemented on `dev` |
+| 0.0.010 | Foundation release | Tentative target |
+| 03 | [Expanded combat](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/combat.md) | Implemented on `dev` |
+| 04 | [Input commands, combos and cancels](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/combat.md#commands-and-cancels) | Implemented on `dev` |
+| 05 | [Optional Lua gameplay scripting](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/scripting.md) | Implemented on `dev` |
+| 06 | [Studio refresh](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/studio-guide.md) | Implemented on `dev` |
+| 07 | Advanced character tools | Planned |
+| 08A–08C | Game creation suite, cinematic runtime and Cutscene Editor | Planned |
+| 09 | Game modes, AI and replays | Planned |
+| 10A–10I | Dedicated servers, rollback, online services and administration | Planned |
+| 11 | Distribution and export tools | Planned |
+
+Version `0.1.0` is reserved for a larger release. Its scope and target date are open.
 
 ## Development principles
 
@@ -124,7 +125,7 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 
 ## Getting started
 
-Build instructions and sample projects will be provided once the project foundation is implemented.
+Check out the [development branch](https://github.com/RoseEX/FirstFrame-Engine/tree/dev) to build the current version. See the [build instructions](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/building.md) and [Studio guide](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/studio-guide.md) to create a game, or open the [Rooftop Relay example](https://github.com/RoseEX/FirstFrame-Engine/tree/dev/examples/rooftop-relay/) to try a local match.
 
 ## Support FirstFrame
 
