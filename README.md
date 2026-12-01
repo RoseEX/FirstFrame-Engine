@@ -127,6 +127,8 @@ Version `0.1.0` is reserved for a larger release. Its scope and target date are 
 
 See the [build instructions](docs/building.md) and [Studio guide](docs/studio-guide.md) to create a game, or open the [Rooftop Relay example](examples/rooftop-relay/) to try a local match.
 
+Rooftop Relay was made with ChatGPT to test FirstFrame's capabilities.
+
 ## Support FirstFrame
 
 [Support FirstFrame on Ko-fi](https://ko-fi.com/roseex)
