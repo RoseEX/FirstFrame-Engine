@@ -127,6 +127,8 @@ Version `0.1.0` is reserved for a larger release. Its scope and target date are 
 
 Check out the [development branch](https://github.com/RoseEX/FirstFrame-Engine/tree/dev) to build the current version. See the [build instructions](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/building.md) and [Studio guide](https://github.com/RoseEX/FirstFrame-Engine/blob/dev/docs/studio-guide.md) to create a game, or open the [Rooftop Relay example](https://github.com/RoseEX/FirstFrame-Engine/tree/dev/examples/rooftop-relay/) to try a local match.
 
+Rooftop Relay was made with ChatGPT to test FirstFrame's capabilities.
+
 ## Support FirstFrame
 
 [Support FirstFrame on Ko-fi](https://ko-fi.com/roseex)
