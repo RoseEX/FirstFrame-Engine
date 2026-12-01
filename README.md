@@ -11,7 +11,7 @@
 ![SDL](https://img.shields.io/badge/SDL-3-292D36?style=for-the-badge)
 ![Lua](https://img.shields.io/badge/Lua-5.4-292D36?style=for-the-badge&logo=lua)
 
-[Vision](#vision) · [Features](#planned-features) · [Architecture](#architecture) · [Multiplayer](#multiplayer-and-self-hosting) · [Roadmap](#roadmap)
+[Vision](#vision) · [Features](#available-on-dev) · [Getting started](#getting-started) · [Architecture](#architecture) · [Roadmap](#roadmap)
 
 </div>
 
@@ -26,16 +26,22 @@ FirstFrame Engine is a specialized traditional 2D fighting game engine designed 
 The goal is simple: make traditional fighting game development accessible to everyone, from first-time creators to experienced developers. Standard gameplay mechanics should require no programming, with optional Lua scripting for advanced customization.
 
 > [!NOTE]
-> FirstFrame is in early development. The `dev` branch has a dockable Studio with character, animation, collision, attack, command, Lua, and stage tools, plus local two-player playtesting and a standalone Runtime. Online multiplayer is planned.
+> This branch contains the FirstFrame source. The current development version is **0.0.017**. [Changelog](CHANGELOG.md)
 
-## Planned features
+## Available on dev
 
-| | |
-| :--- | :--- |
-| **⚔️ Combat systems** <br> Attacks, throws, blocking, parries, cancels, combos and custom resources. | **⏱️ Frame accuracy** <br> Deterministic 60 Hz simulation, hitstop, frame data and collision boxes. |
-| **🎮 Input system** <br> Motion commands, charge inputs and configurable buffering. | **🎨 Visual development** <br> Character, animation, collision, stage and HUD editors. |
-| **🌐 Rollback multiplayer** <br> Rollback networking, matchmaking, private lobbies and optional dedicated servers. | **🧩 Extensibility** <br> Lua scripting, JSON-driven characters and configurable game rules. |
-| **🏆 Game modes** <br> Local versus, training, arcade, AI and replays. | **📦 Distribution** <br> Standalone game exports for Windows and Linux. |
+- **Studio authoring.** Slice PNG sprite sheets into animation frames, edit collision boxes on the canvas, and organize images in nested asset folders. Set shared health, movement, and stage defaults with per-entry overrides. [Sprite sheet guide](docs/studio-guide.md#import-a-sprite-sheet) · [Project standards](docs/studio-guide.md#set-project-wide-standards)
+- **Custom combat.** Author attacks, movement abilities, states, movesets, resources, and cancels. Review startup, active, and recovery in a single row of numbered simulation-frame boxes. [Combat customization guide](docs/studio-guide.md#customize-a-games-combat-layout)
+- **Configurable controls.** Use a three-, four-, or six-button template or define your own actions. Build commands from motions, charges, chords, and ordered inputs. Set project defaults for keyboard and controller and let players remap their bindings during play. [Command guide](docs/studio-guide.md#author-commands-and-combos)
+- **Local versus and tag teams.** Play 1v1 or enable two- or three-fighter teams with shared meter, individual health, manual tags, and knockout replacement. [Tag Team setup](docs/studio-guide.md#create-a-tag-team-game)
+- **Game settings and exports.** Configure internal resolution, startup window, scaling, filtering, fullscreen, and a fixed simulation rate that defaults to 60 Hz. Set up stages, menus, HUD, and audio, then export a playable folder with the standalone Runtime and referenced assets. [Configuration and export guide](docs/studio-guide.md#configure-and-export-a-game)
+- **Optional Lua 5.4.** Script custom gameplay conditions and effects through the deterministic gameplay API. [Lua gameplay guide](docs/scripting.md)
+
+## Getting started
+
+1. Build FirstFrame from this branch. [Build instructions](docs/building.md)
+2. Launch **FirstFrame Studio** and create a project, or open **Rooftop Relay** to try a local match. Rooftop Relay was made with ChatGPT to test FirstFrame's capabilities. [Studio guide](docs/studio-guide.md) · [Rooftop Relay example](examples/rooftop-relay/)
+3. Use **Local Match** to playtest, then use **Project → Export** to package the saved game. [Local playtest](docs/studio-guide.md#build-and-play-a-match) · [Export](docs/studio-guide.md#configure-and-export-a-game)
 
 ## Architecture
 
@@ -43,25 +49,25 @@ The goal is simple: make traditional fighting game development accessible to eve
 | :--- | :--- |
 | **FirstFrame Engine** | Deterministic gameplay simulation, reusable combat systems and standalone game runtime. |
 | **FirstFrame Studio** | Visual development environment for creating complete fighting games. |
-| **FirstFrame Server** | Optional headless dedicated server for matchmaking and hosting matches. |
+| **FirstFrame Server** | Planned optional headless server for matchmaking and hosting matches. |
 
 ```mermaid
 flowchart TD
     A[FirstFrame Studio] --> C[FirstFrame Engine]
     B[Exported Game] --> C
-    S[FirstFrame Server] --> D
+    S[FirstFrame Server - planned] -.-> D
     C --> D[Deterministic Simulation]
     C --> E[Presentation and Platform]
     D --> F[Combat / Input / Collision]
-    D --> G[Snapshots / Replays / Rollback]
+    D --> G[State Snapshots]
     E --> H[Rendering / Audio / Assets]
 ```
 
-Gameplay state will be serializable and independent of presentation. All components will live in the same repository; exported games and dedicated servers will not require the editor.
+Studio playtests and the standalone Runtime share the same simulation. Gameplay snapshots store simulation state independently of rendering and audio.
 
 ## Multiplayer and self-hosting
 
-FirstFrame aims to make online play easy to implement and easy to host. Developers will be able to export an optional dedicated server alongside their game and run it on Windows or Linux, including Ubuntu servers and VPS instances.
+Online multiplayer is planned. The server roadmap includes optional dedicated hosting on Windows and Linux, including Ubuntu servers and VPS instances.
 
 - Automatic matchmaking and public or private lobbies.
 - Direct IP connections and basic player identification.
@@ -69,16 +75,12 @@ FirstFrame aims to make online play easy to implement and easy to host. Develope
 - Headless operation, simple configuration and console administration.
 - No mandatory accounts, external services, subscriptions or database installation for basic multiplayer.
 
-The intended workflow is to export the server, copy it to a host and launch it. Players connect through the game's multiplayer menu. Offline and local play will not require a server.
+The intended workflow is to export a server alongside the game, copy it to a host, and launch it. Players would connect through the game's multiplayer menu.
 
 ## Accessibility
 
-- Visual sprite importing, animation timelines, hitbox editing and frame data tools.
-- Configurable combat and game rules without writing code for standard mechanics.
-- Optional Lua scripting for advanced customization.
-- Simple game testing and standalone client/server exports.
-- Keyboard, controller and arcade stick support.
-- Lightweight operation on older hardware where practical.
+- Studio themes include light, dark, and high contrast. Adjust the font size and interface scale, choose a docking preset, or enable reduced motion.
+- Project validation opens the relevant editor from each finding. Undo and redo cover project edits, and draft recovery helps recover unsaved changes.
 
 ## Technology stack
 
@@ -101,7 +103,6 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | 00 | Engine and Studio foundation | Implemented on `dev` |
 | 01 | Deterministic simulation and character tools | Implemented on `dev` |
 | 02 | Playable combat and game creation | Implemented on `dev` |
-| 0.0.010 | Foundation release | Tentative target |
 | 03 | [Expanded combat](docs/combat.md) | Implemented on `dev` |
 | 04 | [Input commands, combos and cancels](docs/combat.md#commands-and-cancels) | Implemented on `dev` |
 | 05 | [Optional Lua gameplay scripting](docs/scripting.md) | Implemented on `dev` |
@@ -110,11 +111,12 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | 07 | [Advanced Character & Gameplay Customization](docs/studio-guide.md#customize-a-games-combat-layout) | Implemented on `dev` |
 | 08A | [Project Settings, stage presentation and playable export](docs/studio-guide.md#configure-and-export-a-game) | Implemented on `dev` |
 | 08B–08C | Cinematic runtime and Cutscene Editor | Planned |
-| 09 | Game modes, AI and replays | Planned |
+| 09 | [Local Tag Team mode](docs/studio-guide.md#create-a-tag-team-game) | Implemented on `dev` |
+| 09 | Additional game modes, AI and replay tools | Planned |
 | 10A–10I | Dedicated servers, rollback, online services and administration | Planned |
 | 11 | Distribution and export tools | Planned |
 
-Version `0.1.0` is reserved for a larger release. Its scope and target date are open.
+The foundation release is pending. Version `0.1.0` is reserved for a larger release.
 
 ## Development principles
 
@@ -124,12 +126,6 @@ Version `0.1.0` is reserved for a larger release. Its scope and target date are 
 - Prefer configurable systems over hardcoded mechanics.
 - Validate changes with automated tests.
 - Complete and review each phase before advancing.
-
-## Getting started
-
-See the [build instructions](docs/building.md) and [Studio guide](docs/studio-guide.md) to create a game, or open the [Rooftop Relay example](examples/rooftop-relay/) to try a local match.
-
-Rooftop Relay was made with ChatGPT to test FirstFrame's capabilities.
 
 ## Support FirstFrame
 
