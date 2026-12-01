@@ -2,6 +2,7 @@
 #include "platform/sprites.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
@@ -70,6 +71,27 @@ TEST_CASE("Desktop keyboard taps survive a render frame and can be remapped") {
     key(input, SDL_SCANCODE_K, SDL_EVENT_KEY_DOWN);
     CHECK(input.take()[1].has(Control::Special));
     CHECK(input.take()[1].has(Control::Special));
+}
+
+TEST_CASE("Custom physical remaps preserve action identity when the project reorders its actions") {
+    const GamepadSession session;
+    LocalInput input(false);
+    InputLayout layout{{"z", "Sixth", {"K", "Keypad 6"}, "rightshoulder"},
+        {"a", "One"}, {"b", "Two"}, {"c", "Three"}, {"d", "Four"}, {"e", "Five"}};
+    input.configure(layout);
+    const auto custom = find_action(layout, "z").value();
+    key(input, SDL_SCANCODE_K, SDL_EVENT_KEY_DOWN);
+    key(input, SDL_SCANCODE_K, SDL_EVENT_KEY_UP);
+    CHECK(input.take()[0].has(custom));
+    input.capture(0, static_cast<std::size_t>(custom));
+    key(input, SDL_SCANCODE_P, SDL_EVENT_KEY_DOWN);
+    std::ranges::reverse(layout);
+    input.configure(layout);
+    CHECK(find_action(layout, "z") == custom);
+    CHECK(layout.back().keys[0] == "K");
+    key(input, SDL_SCANCODE_P, SDL_EVENT_KEY_DOWN);
+    key(input, SDL_SCANCODE_P, SDL_EVENT_KEY_UP);
+    CHECK(input.take()[0].has(custom));
 }
 
 TEST_CASE("A virtual SDL gamepad maps axes and remappable buttons to logical controls") {

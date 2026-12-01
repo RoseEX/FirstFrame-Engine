@@ -12,7 +12,9 @@ inline constexpr int script_api_version = 1;
 inline constexpr std::size_t max_script_source = 16384;
 inline constexpr std::size_t max_script_name = 32;
 inline constexpr std::size_t max_script_resources = 8;
-inline constexpr auto no_script_attack = std::uint8_t{255};
+struct Character;
+struct GameplayState;
+inline constexpr auto no_script_attack = std::uint32_t{0xffffffffu};
 using ScriptName = std::array<char, max_script_name>;
 
 std::string_view script_name(const ScriptName& name);
@@ -21,6 +23,7 @@ bool valid_script_name(std::string_view name);
 struct ScriptDefinition {
     bool enabled = false, attacks = false, cinematics = false;
     std::string source;
+    bool gameplay = false;
     bool operator==(const ScriptDefinition&) const = default;
 };
 
@@ -46,7 +49,7 @@ struct ScriptAttack {
     bool operator==(const ScriptAttack&) const = default;
 };
 
-enum class ScriptEvent { Tick, CinematicCondition, Cinematic };
+enum class ScriptEvent { Tick, CinematicCondition, Cinematic, GameplayCondition, Movement };
 
 struct ScriptContext {
     ScriptEvent event = ScriptEvent::Tick;
@@ -56,16 +59,21 @@ struct ScriptContext {
     std::uint8_t direction = 5;
     InputFrame held, pressed;
     std::string_view motion, cue;
+    const InputLayout* layout = nullptr;
+    const Character* character = nullptr;
+    const GameplayState* gameplay = nullptr;
 };
 
 struct ScriptResult {
     ScriptState state;
     std::uint32_t rng;
-    std::uint8_t attack_slot = no_script_attack;
+    std::uint32_t attack_slot = no_script_attack;
     ScriptAttack attack;
     ScriptName cue{};
     int delay = 0;
     bool condition = true;
+    std::uint32_t movement = no_script_attack, state_change = no_script_attack, resource = no_script_attack;
+    int resource_value = 0;
 };
 
 bool scripting_available();

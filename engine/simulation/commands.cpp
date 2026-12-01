@@ -37,13 +37,18 @@ bool CommandInput::recognizes(const Command& command) const {
             ++age;
         }
         for (auto step = command.motion.rbegin(); step != command.motion.rend(); ++step) {
-            if (age >= window || recent(age) != *step) {
+            const auto matches = [&](std::uint8_t direction) {
+                return command.permissive ? held_charge(direction, *step) : direction == *step;
+            };
+            if (age >= window || !matches(recent(age))) {
                 return false;
             }
             const auto next = step + 1;
             if (next != command.motion.rend() || command.charge_direction != 0) {
                 // Consume a held input as one transition. A second occurrence needs a release.
-                while (age < window && recent(age) == *step) {
+                ++age;
+                while (age < window && matches(recent(age)) &&
+                    (recent(age) == *step || next == command.motion.rend() || recent(age) != *next)) {
                     ++age;
                 }
                 if (next == command.motion.rend() || *next != 5) {
@@ -70,9 +75,8 @@ std::uint8_t numpad_direction(InputFrame input, bool face_right, InputRules rule
         axis(input, Control::Down, Control::Up, rules.vertical) * 3);
 }
 
-bool CancelRoute::allows(std::uint8_t destination, std::uint64_t frame, Confirm confirm) const {
-    if (destination != target || frame < static_cast<unsigned>(first) ||
-        frame - first >= static_cast<unsigned>(ticks)) {
+bool CancelRoute::allows(std::uint64_t frame, Confirm confirm) const {
+    if (frame < static_cast<unsigned>(first) || frame - first >= static_cast<unsigned>(ticks)) {
         return false;
     }
     return condition == CancelCondition::Any ||

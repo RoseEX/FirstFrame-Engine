@@ -1,6 +1,7 @@
 #pragma once
 #include "core/fixed.hpp"
 #include "simulation/commands.hpp"
+#include "simulation/gameplay.hpp"
 #include "simulation/script.hpp"
 
 #include <array>
@@ -51,6 +52,12 @@ struct Animation {
     bool loop = true;
     std::vector<AnimationFrame> frames;
     bool operator==(const Animation&) const = default;
+};
+
+struct NamedAnimation {
+    std::string id, name = "Animation";
+    Animation clip;
+    bool operator==(const NamedAnimation&) const = default;
 };
 
 struct Movement {
@@ -108,8 +115,17 @@ struct Attack {
     Rect hitbox{12, 24, 58, 44};
     AdvancedAttack advanced;
     std::vector<CancelRoute> cancels;
-    int length() const { return startup + active + recovery; }
+    std::string id;
+    std::string moveset;
+    std::string animation;
+    ResourceGate resource;
+    bool airborne_script = false;
+    int minimum_combo = 0, maximum_combo = 0;
+    AttackContext required_context = AttackContext::Any;
+    std::string required_state;
+    std::string lua_condition;
     bool operator==(const Attack&) const = default;
+    int length() const { return startup + active + recovery; }
 };
 Attack starter_attack(std::size_t slot);
 
@@ -127,7 +143,7 @@ struct Character {
     Movement movement;
     std::array<Animation, motion_names.size()> animations{};
     int max_health = 1000;
-    std::array<Attack, 4> attacks{};
+    std::vector<Attack> attacks = std::vector<Attack>(action_names.size());
     std::array<int, 4> attack_priority{0, 1, 2, 3};
     SpriteAppearance sprite_appearance;
     int meter_max = 0, meter_start = 0, wake_up = 0;
@@ -135,8 +151,13 @@ struct Character {
     bool button_fallback = true;
     int combo_decay = 0, combo_minimum = 20;
     ScriptDefinition script;
+    GameplayDefinition gameplay;
+    std::vector<NamedAnimation> custom_animations;
     bool operator==(const Character&) const = default;
 };
+
+std::string_view attack_id(const Character& character, MoveIndex attack);
+MoveIndex attack_index(const Character& character, std::string_view id);
 
 struct AnimationSample {
     std::size_t index = 0;

@@ -10,11 +10,14 @@ public:
     explicit CombatEditor(SDL_Renderer* renderer) : view_(renderer) {}
     void reset();
     void attacks(Character& character);
-    void commands(Character& character);
+    void commands(Character& character, const InputLayout& layout);
+    void matrix(Character& character, const InputLayout& layout);
+    void gameplay(Character& character, const InputLayout& layout);
     void scripts(Character& character);
     void stages(Project& project, const std::filesystem::path& manifest);
     void select_stage(std::size_t stage) { stage_edit_ = stage_play_ = stage; }
     void invalidate_match() { match_.reset(); }
+    bool take_attack_editor_request();
     bool playtest(const Project& project, const std::filesystem::path& manifest, unsigned ticks,
         bool window_focused, LocalInput& input, InputRules rules, bool restart);
 
@@ -23,6 +26,10 @@ private:
     MatchView view_;
     std::optional<Match> match_;
     std::size_t attack_ = 0, command_ = 0, stage_edit_ = 0, stage_play_ = 0;
+    AttackContext matrix_context_ = AttackContext::Standing;
+    std::string matrix_state_;
+    std::array<std::size_t, 4> gameplay_selection_{};
+    bool open_attack_editor_ = false;
     std::array<std::size_t, 2> players_{0, 1};
     std::string background_source_, diagnostic_, event_, command_event_, cancel_event_;
     std::string script_character_, script_diagnostic_;

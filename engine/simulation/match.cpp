@@ -1,6 +1,8 @@
 #include "simulation/match.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <stdexcept>
 #include <limits>
 #include <utility>
 
@@ -46,7 +48,7 @@ WorldRect body(const AnimationFrame* frame, const FighterState& fighter) {
 }
 
 Motion move_actor(FighterState& fighter, const Character& character, InputRules rules,
-    const Stage& stage, bool locked) {
+    const Stage& stage, bool locked, int gravity = 100) {
     const auto floor = Fixed::pixels(stage.ground);
     const auto ceiling = floor + ceiling_height;
     const auto input = fighter.input.held();
@@ -54,10 +56,10 @@ Motion move_actor(FighterState& fighter, const Character& character, InputRules 
     const int vertical = axis(input, Control::Down, Control::Up, rules.vertical);
     const auto& move = character.movement;
     const bool grounded = fighter.y == floor && fighter.vertical_speed <= zero;
-    const bool launch = !locked && grounded && vertical > 0 &&
+    const bool launch = !locked && character.gameplay.jump && grounded && vertical > 0 &&
         fighter.input.pressed().has(Control::Up) && move.jump > zero;
 
-    if (!locked && horizontal != 0 && (!grounded || vertical >= 0)) {
+    if (!locked && character.gameplay.walk && horizontal != 0 && (!grounded || vertical >= 0 || !character.gameplay.crouch)) {
         const auto speed = horizontal > 0 ? move.forward : zero - move.backward;
         fighter.x = fighter.x + (fighter.face_right ? speed : zero - speed);
     }
@@ -66,7 +68,8 @@ Motion move_actor(FighterState& fighter, const Character& character, InputRules 
     }
     if (!grounded || launch) {
         fighter.y = std::clamp(fighter.y + fighter.vertical_speed, floor, ceiling);
-        fighter.vertical_speed = fighter.vertical_speed - move.gravity;
+        const auto gravity_step = Fixed::raw(static_cast<std::int32_t>(std::int64_t(move.gravity.bits()) * gravity / 100));
+        fighter.vertical_speed = fighter.vertical_speed - gravity_step;
         if (fighter.y == ceiling) {
             fighter.vertical_speed = std::min(fighter.vertical_speed, zero);
         }
@@ -76,10 +79,10 @@ Motion move_actor(FighterState& fighter, const Character& character, InputRules 
         }
         return launch || fighter.vertical_speed > zero ? Motion::Jump : Motion::Fall;
     }
-    if (vertical < 0) {
+    if (vertical < 0 && character.gameplay.crouch) {
         return Motion::Crouch;
     }
-    if (horizontal != 0) {
+    if (horizontal != 0 && character.gameplay.walk) {
         return horizontal > 0 ? Motion::Forward : Motion::Backward;
     }
     return Motion::Idle;
@@ -112,13 +115,56 @@ void resolve_push(FighterState& left, FighterState& right, const AnimationFrame*
 }
 
 const Animation& current_clip(const Character& character, const FighterState& actor) {
-    return animation_for(character, actor.attack_slot == no_attack
-        ? actor.motion : character.attacks[actor.attack_slot].clip);
+    std::string_view custom;
+    auto motion = actor.motion;
+    if (actor.attack_slot != no_attack) {
+        const auto& attack = character.attacks[actor.attack_slot];
+        custom = attack.animation;
+        motion = attack.clip;
+    } else if (actor.gameplay.ability != no_attack) {
+        const auto& ability = character.gameplay.abilities[actor.gameplay.ability];
+        custom = ability.animation;
+        motion = static_cast<Motion>(ability.clip);
+    }
+    const auto index = gameplay_index(character.custom_animations, custom);
+    if (index != no_attack && !character.custom_animations[index].clip.frames.empty())
+        return character.custom_animations[index].clip;
+    return animation_for(character, motion);
 }
 
 constexpr std::uint8_t input_buffer_ticks = 6;
 
-void sample_commands(FighterState& fighter, const Character& character, InputRules rules) {
+InputBits command_inputs(const Command& command, const InputLayout& layout) {
+    if (command.actions.empty()) {
+        if (command.button >= legacy_action_ids.size()) return 0;
+        const auto control = find_action(layout, legacy_action_ids[command.button]);
+        return control ? bit(*control) : 0;
+    }
+    InputBits mask = 0;
+    for (const auto& action : command.actions) {
+        const auto control = find_action(layout, action);
+        if (!control) return 0;
+        mask |= bit(*control);
+    }
+    return mask;
+}
+
+bool sequence_matches(const Command& command, const InputState& input, const InputLayout& layout) {
+    auto age = 1u;
+    for (auto action = command.sequence.rbegin(); action != command.sequence.rend(); ++action) {
+        const auto control = find_action(layout, *action);
+        if (!control) return false;
+        const auto bitmask = bit(*control);
+        while (age <= static_cast<unsigned>(command.sequence_ticks) &&
+            (input.history[age].bits & ~input.history[age + 1].bits & bitmask) == 0) ++age;
+        if (age > static_cast<unsigned>(command.sequence_ticks)) return false;
+        ++age;
+    }
+    return true;
+}
+
+void sample_commands(FighterState& fighter, const Character& character, InputRules rules,
+    const InputLayout& layout, bool actionable) {
     auto& history = fighter.commands;
     history.record(numpad_direction(fighter.input.held(), fighter.face_right, rules));
     const auto pressed = fighter.input.pressed();
@@ -127,13 +173,28 @@ void sample_commands(FighterState& fighter, const Character& character, InputRul
             std::uint32_t matches = 0;
             for (std::size_t i = 0; i < std::min(character.commands.size(), max_commands); ++i) {
                 const auto& command = character.commands[i];
-                if (command.button == button && history.recognizes(command)) {
+                if (layout.empty() && !command.extended() && command.button == button && history.recognizes(command)) {
                     matches |= std::uint32_t{1} << i;
                 }
             }
             history.matches[button] = matches;
         } else if (fighter.input.action_ages[button] >= input_buffer_ticks) {
             history.matches[button] = 0;
+        }
+    }
+    for (std::size_t index = 0; index < history.buffered.size(); ++index) {
+        const auto& command = character.commands[index];
+        auto& remaining = history.buffered[index];
+        if (actionable && remaining) --remaining;
+        if (layout.empty() && index < max_commands && !command.extended()) continue;
+        const auto inputs = command_inputs(command, layout);
+        if ((pressed.bits & inputs) == 0 || (fighter.input.held().bits & inputs) != inputs) continue;
+        InputBits edges = 0;
+        for (int age = 0; age <= command.chord_ticks && age + 1 < InputState::history_size; ++age) {
+            edges |= fighter.input.history[age].bits & ~fighter.input.history[age + 1].bits;
+        }
+        if ((edges & inputs) == inputs && history.recognizes(command) && sequence_matches(command, fighter.input, layout)) {
+            remaining = static_cast<std::uint8_t>(command.buffer_ticks);
         }
     }
 }
@@ -143,69 +204,253 @@ bool is_cancel(const FighterState& fighter, const Character& character) {
         fighter.motion_tick < static_cast<unsigned>(character.attacks[fighter.attack_slot].length() - 1);
 }
 
-bool can_start(const FighterState& fighter, const Stage& stage) {
-    return fighter.stun == 0 && fighter.down == 0 && fighter.wake == 0 &&
-        fighter.y == Fixed::pixels(stage.ground) && fighter.vertical_speed <= zero &&
-        !fighter.attack_fresh && fighter.attack_generation != std::numeric_limits<std::uint64_t>::max();
+bool attack_context(const FighterState& fighter, const Character& character, const Stage& stage, AttackContext context) {
+    const bool floor = fighter.y == Fixed::pixels(stage.ground) && fighter.vertical_speed <= zero;
+    const bool duck = (fighter.commands.recent(0) >= 1 && fighter.commands.recent(0) <= 3) ||
+        (fighter.gameplay.ability != no_attack && fighter.motion == Motion::Crouch);
+    if (fighter.wake > 0) return context == AttackContext::WakeUp;
+    switch (context) {
+    case AttackContext::Legacy:
+    case AttackContext::Grounded: return floor;
+    case AttackContext::Standing: return floor && !duck;
+    case AttackContext::Crouching: return floor && duck;
+    case AttackContext::Airborne: return !floor;
+    case AttackContext::Landing: return fighter.motion == Motion::Land;
+    case AttackContext::WakeUp: return fighter.motion == Motion::WakeUp;
+    case AttackContext::Wall: return fighter.x <= Fixed::pixels(stage.left + 12) ||
+        fighter.x >= Fixed::pixels(stage.right - 12);
+    case AttackContext::Any: return true;
+    case AttackContext::Dash:
+    case AttackContext::Run:
+        if (fighter.gameplay.ability == no_attack) return false;
+        const auto kind = character.gameplay.abilities[fighter.gameplay.ability].kind;
+        return context == AttackContext::Run ? kind == AbilityKind::Run :
+            kind == AbilityKind::Dash || kind == AbilityKind::Backdash ||
+            kind == AbilityKind::AirDash || kind == AbilityKind::AirBackdash;
+    }
+    return false;
 }
 
+bool resource_available(const FighterState& fighter, const Character& character, const ResourceGate& gate) {
+    if (gate.id.empty()) return true;
+    const auto index = gameplay_index(character.gameplay.resources, gate.id);
+    return index != no_attack && fighter.gameplay.resources[index] >= gate.cost;
+}
+
+void spend(FighterState& fighter, const Character& character, const ResourceGate& gate) {
+    if (!gate.id.empty()) fighter.gameplay.resources[gameplay_index(character.gameplay.resources, gate.id)] -= gate.cost;
+}
+
+std::string_view current_state(const FighterState& fighter, const Character& character) {
+    return fighter.gameplay.state == no_attack ? script_name(fighter.script.state) :
+        std::string_view(character.gameplay.states[fighter.gameplay.state].id);
+}
+
+template<class Condition>
+void transition_state(FighterState& fighter, const Character& character, const Stage& stage, const InputLayout& layout,
+    const Condition& condition) {
+    auto& state = fighter.gameplay;
+    const StateTransition* chosen = nullptr;
+    for (const auto& rule : character.gameplay.transitions) {
+        const auto action = find_action(layout, rule.action);
+        if ((!rule.action.empty() && (!action || !fighter.input.pressed().has(*action))) ||
+            (!rule.from.empty() && rule.from != current_state(fighter, character)) ||
+            rule.to == current_state(fighter, character) || fighter.health > rule.maximum_health ||
+            state.state_age < static_cast<unsigned>(rule.minimum_age) ||
+            !attack_context(fighter, character, stage, rule.context) ||
+            !resource_available(fighter, character, rule.resource) || !condition(rule.lua_condition)) continue;
+        if (!chosen || rule.priority < chosen->priority) chosen = &rule;
+    }
+    if (chosen) {
+        state.state = gameplay_index(character.gameplay.states, chosen->to);
+        state.state_age = 0;
+        spend(fighter, character, chosen->resource);
+    } else if (state.state != no_attack && state.state_age != std::numeric_limits<std::uint32_t>::max()) {
+        ++state.state_age;
+    }
+}
+
+void end_ability(GameplayState& state) {
+    state.ability = no_attack;
+    state.ability_frame = 0;
+    state.velocity = state.distance = 0;
+}
+
+template<class Condition>
 bool start_attack(FighterState& fighter, const Character& character, TickEvents& events, std::uint64_t tick,
-    const ScriptResult& script) {
+    const ScriptResult& script, const Stage& stage, const InputLayout& layout, const Condition& condition, int combo,
+    std::vector<CommandFeedback>& feedback) {
+    feedback.clear();
+    if (fighter.down || fighter.attack_fresh ||
+        fighter.attack_generation == std::numeric_limits<std::uint64_t>::max()) return false;
     const bool cancel = is_cancel(fighter, character);
-    const auto permitted = [&](std::uint8_t slot) {
+    const auto permitted = [&](MoveIndex slot) {
+        if (slot >= character.attacks.size()) return false;
         const auto& attack = character.attacks[slot];
-        if (!attack.enabled || fighter.meter < attack.advanced.meter_cost) {
+        const auto& state = fighter.gameplay;
+        const auto allows_attack = [&] {
+            if (state.ability == no_attack) return true;
+            const auto& ability = character.gameplay.abilities[state.ability];
+            const int frame = std::max(0, static_cast<int>(state.ability_frame) - 1);
+            return ability.allow_attacks && frame >= ability.attack_start && frame - ability.attack_start < ability.attack_ticks;
+        };
+        if (fighter.stun || !attack.enabled || fighter.meter < attack.advanced.meter_cost ||
+            combo < attack.minimum_combo || (attack.maximum_combo != 0 && combo > attack.maximum_combo) ||
+            (attack.required_context != AttackContext::Any &&
+                !attack_context(fighter, character, stage, attack.required_context)) ||
+            (!attack.required_state.empty() && current_state(fighter, character) != attack.required_state) ||
+            !resource_available(fighter, character, attack.resource) ||
+            (!attack.moveset.empty() && (state.state == no_attack ||
+                character.gameplay.states[state.state].moveset != attack.moveset)) ||
+            !allows_attack() ||
+            !condition(attack.lua_condition)) {
             return false;
         }
         return !cancel || std::ranges::any_of(character.attacks[fighter.attack_slot].cancels,
-            [&](const CancelRoute& route) { return route.allows(slot, fighter.motion_tick, fighter.confirm); });
+            [&](const CancelRoute& route) {
+                if (!route.ability.empty()) return false;
+                const auto destination = route.destination.empty() ? route.target : attack_index(character, route.destination);
+                return destination == slot && route.allows(fighter.motion_tick, fighter.confirm) && condition(route.lua_condition);
+            });
+    };
+    const auto permits_ability = [&](MoveIndex index) {
+        if (index >= character.gameplay.abilities.size() || fighter.gameplay.ability != no_attack || fighter.wake) return false;
+        const auto& ability = character.gameplay.abilities[index];
+        const auto usage = fighter.gameplay.usage[index];
+        if ((fighter.stun > 0 && ability.kind != AbilityKind::AirRecovery) ||
+            !ability.enabled || usage.cooldown || (ability.uses && usage.spent >= ability.uses) ||
+            !attack_context(fighter, character, stage, ability.context) ||
+            (!ability.required_state.empty() && ability.required_state != current_state(fighter, character)) ||
+            !resource_available(fighter, character, ability.resource) || !condition(ability.lua_condition)) return false;
+        return !cancel || std::ranges::any_of(character.attacks[fighter.attack_slot].cancels, [&](const CancelRoute& route) {
+            return route.ability == ability.id && route.allows(fighter.motion_tick, fighter.confirm) &&
+                condition(route.lua_condition);
+        });
     };
 
     const Command* chosen = nullptr;
-    for (std::size_t i = 0; i < std::min(character.commands.size(), max_commands); ++i) {
+    MoveIndex slot = no_attack, ability_index = no_attack;
+    for (std::size_t i = 0; i < character.commands.size(); ++i) {
         const auto& command = character.commands[i];
-        if (command.button < fighter.commands.matches.size() && command.target < character.attacks.size() &&
+        const bool legacy = layout.empty() && i < max_commands && !command.extended();
+        const bool buffered = legacy ? i < max_commands && command.button < fighter.commands.matches.size() &&
             fighter.input.action_ages[command.button] < input_buffer_ticks &&
-            (fighter.commands.matches[command.button] & (std::uint32_t{1} << i)) != 0 &&
-            (!chosen || command.priority < chosen->priority) && permitted(command.target)) {
+            (fighter.commands.matches[command.button] & (std::uint32_t{1} << i)) != 0 :
+            i < fighter.commands.buffered.size() && fighter.commands.buffered[i] != 0;
+        const auto target = command.destination.empty() ? command.target : attack_index(character, command.destination);
+        const auto ability = gameplay_index(character.gameplay.abilities, command.ability);
+        if (!buffered) continue;
+        std::string_view status;
+        if (chosen && command.priority >= chosen->priority) status = "Lower priority";
+        else if (!attack_context(fighter, character, stage, command.context)) status = "Wrong movement context";
+        else if (!command.required_state.empty() && current_state(fighter, character) != command.required_state)
+            status = "Required character state is inactive";
+        else if (!command.required_ability.empty() && (fighter.gameplay.ability == no_attack ||
+            character.gameplay.abilities[fighter.gameplay.ability].id != command.required_ability))
+            status = "Required movement ability is inactive";
+        else if (!condition(command.lua_condition)) status = "Lua condition declined";
+        else if (!(command.ability.empty() ? permitted(target) : permits_ability(ability)))
+            status = "Unavailable move, resource, cooldown, or cancel window";
+        else {
+            status = "Eligible";
             chosen = &command;
+            slot = target;
+            ability_index = ability;
         }
+        feedback.push_back({i, status});
     }
-    std::uint8_t button = no_attack, slot = no_attack;
-    const bool scripted = script.attack_slot != no_script_attack && permitted(script.attack_slot);
+    InputBits consumed = 0;
+    const bool scripted = script.attack_slot != no_script_attack && permitted(script.attack_slot) &&
+        attack_context(fighter, character, stage,
+            character.attacks[script.attack_slot].airborne_script ? AttackContext::Any : AttackContext::Legacy);
     if (scripted) {
         chosen = nullptr;
-        button = slot = script.attack_slot;
+        ability_index = no_attack;
+        slot = script.attack_slot;
+        const auto button = find_action(layout, attack_id(character, slot));
+        if (button) consumed = bit(*button);
+    } else if (script.movement != no_attack && permits_ability(script.movement)) {
+        chosen = nullptr;
+        ability_index = script.movement;
+        slot = no_attack;
     } else if (chosen) {
-        button = chosen->button;
-        slot = chosen->target;
-    } else if (character.button_fallback) {
+        consumed = command_inputs(*chosen, layout);
+    } else if (character.button_fallback && attack_context(fighter, character, stage, AttackContext::Legacy)) {
         for (const auto candidate : character.attack_priority) {
-            if (fighter.input.action_ages[candidate] < input_buffer_ticks &&
-                permitted(static_cast<std::uint8_t>(candidate))) {
-                button = slot = static_cast<std::uint8_t>(candidate);
+            const auto button = find_action(layout, legacy_action_ids[candidate]);
+            if (button && fighter.input.action_ages[static_cast<std::size_t>(*button) - direction_count] <
+                input_buffer_ticks && permitted(static_cast<MoveIndex>(candidate))) {
+                slot = static_cast<MoveIndex>(candidate);
+                consumed = bit(*button);
                 break;
             }
         }
     }
-    if (slot == no_attack) {
+    if (slot == no_attack && ability_index == no_attack) {
+        return false;
+    }
+    for (auto& entry : feedback) {
+        if (&character.commands[entry.command] == chosen) entry.status = "Selected";
+        else if (entry.status == "Eligible") entry.status = "Superseded";
+    }
+    if (cancel) {
+        const auto previous = fighter.attack_slot;
+        const auto target = ability_index == no_attack ? character.attacks[slot].name :
+            character.gameplay.abilities[ability_index].name;
+        events.items[events.count++] = {tick, fighter.id, EventKind::AttackCanceled, Motion::Attacking,
+            static_cast<std::size_t>(fighter.motion_tick),
+            ability_index == no_attack && slot < action_names.size() && previous < action_names.size() ?
+                std::string(attack_id(character, previous)) + " -> " + std::string(attack_id(character, slot)) :
+                character.attacks[previous].name + " -> " + target,
+            ability_index == no_attack ? static_cast<int>(slot) : -1, 0,
+            fighter.attack_generation + (ability_index == no_attack)};
+    }
+    if (chosen) {
+        events.items[events.count++] = {tick, fighter.id, EventKind::CommandMatched, Motion::Attacking,
+            0, chosen->name, ability_index == no_attack ? static_cast<int>(slot) : -1, 0,
+            fighter.attack_generation + (ability_index == no_attack)};
+    }
+    for (std::size_t button = 0; button < action_capacity; ++button) {
+        if ((consumed & bit(action_control(button))) == 0) continue;
+        fighter.input.consume(action_control(button));
+        if (button < fighter.commands.matches.size()) fighter.commands.matches[button] = 0;
+    }
+    for (std::size_t i = 0; i < fighter.commands.buffered.size(); ++i) {
+        if (consumed & command_inputs(character.commands[i], layout)) fighter.commands.buffered[i] = 0;
+    }
+    if (ability_index != no_attack) {
+        const auto& ability = character.gameplay.abilities[ability_index];
+        auto& gameplay = fighter.gameplay;
+        gameplay.ability = ability_index;
+        gameplay.ability_frame = 0;
+        auto& usage = gameplay.usage[ability_index];
+        usage.cooldown = static_cast<std::uint16_t>(ability.cooldown);
+        if (ability.uses) ++usage.spent;
+        spend(fighter, character, ability.resource);
+        if (!ability.preserve_momentum) {
+            fighter.vertical_speed = {};
+            gameplay.velocity = 0;
+        }
+        if (ability.kind == AbilityKind::AirRecovery) {
+            fighter.stun = 0;
+            fighter.knockback = {};
+        }
+        fighter.clear_attack();
+        fighter.motion_tick = 0;
+        fighter.motion = Motion::Forward;
         return false;
     }
     const auto& attack = character.attacks[slot];
     ++fighter.attack_generation;
-    if (cancel) {
-        const auto previous = fighter.attack_slot;
-        events.items[events.count++] = {tick, fighter.id, EventKind::AttackCanceled, Motion::Attacking,
-            static_cast<std::size_t>(fighter.motion_tick),
-            std::string(action_names[previous]) + " -> " + std::string(action_names[slot]),
-            slot, 0, fighter.attack_generation};
+    if (fighter.gameplay.ability != no_attack) {
+        const bool carry = character.gameplay.abilities[fighter.gameplay.ability].preserve_momentum;
+        const auto velocity = fighter.gameplay.velocity;
+        if (!carry) fighter.vertical_speed = {};
+        end_ability(fighter.gameplay);
+        if (carry) fighter.gameplay.velocity = velocity;
     }
-    if (chosen) {
-        events.items[events.count++] = {tick, fighter.id, EventKind::CommandMatched, Motion::Attacking,
-            0, chosen->name, slot, 0, fighter.attack_generation};
-    }
-    fighter.input.consume(default_action_priority[button]);
-    fighter.commands.matches[button] = 0;
+    spend(fighter, character, attack.resource);
+    fighter.wake = 0;
     fighter.attack_slot = slot;
     fighter.attack_connected = false;
     fighter.attack_fresh = true;
@@ -218,14 +463,53 @@ bool start_attack(FighterState& fighter, const Character& character, TickEvents&
     return true;
 }
 
+void advance_ability(FighterState& fighter, const Character& character, const Stage& stage, InputRules rules) {
+    auto& state = fighter.gameplay;
+    const auto& ability = character.gameplay.abilities[state.ability];
+    const int frame = state.ability_frame++;
+    const bool active = frame >= ability.startup && frame < ability.startup + ability.duration;
+    const bool first = frame == ability.startup;
+    const bool back = ability.kind == AbilityKind::Backdash || ability.kind == AbilityKind::AirBackdash;
+    const auto sign = (fighter.face_right != back) ? 1 : -1;
+    const int desired = active ? ability.speed * sign : 0;
+    const int acceleration = active ? ability.acceleration : ability.deceleration;
+    const auto delta = std::clamp(Fixed::pixels(desired).bits() - state.velocity,
+        -Fixed::pixels(acceleration).bits(), Fixed::pixels(acceleration).bits());
+    state.velocity += delta;
+    int step = state.velocity;
+    if (ability.kind == AbilityKind::Teleport) step = first ? Fixed::pixels(ability.distance * sign).bits() : 0;
+    else if (ability.distance != 0) {
+        const int remaining = std::max(0, Fixed::pixels(ability.distance).bits() - state.distance);
+        step = std::clamp(step, -remaining, remaining);
+        state.distance += std::abs(step);
+    }
+    fighter.x = fighter.x + Fixed::raw(step);
+    if (first || (active && ability.kind == AbilityKind::Flight)) {
+        if (ability.vertical != 0) fighter.vertical_speed = Fixed::pixels(ability.vertical);
+    }
+    if (fighter.y == Fixed::pixels(stage.ground) && fighter.vertical_speed < zero) fighter.vertical_speed = {};
+    const auto motion = move_actor(fighter, character, rules, stage, true, ability.gravity);
+    if (motion == Motion::Jump || motion == Motion::Fall || motion == Motion::Land) fighter.motion = motion;
+    else if (ability.kind == AbilityKind::Crouch || ability.kind == AbilityKind::CrouchWalk) fighter.motion = Motion::Crouch;
+    else fighter.motion = back ? Motion::Backward : Motion::Forward;
+}
+
 void advance_fighter(FighterState& fighter, const Character& character, const Stage& stage,
     InputRules rules, bool first_tick) {
     if (fighter.attack_fresh) {
         fighter.attack_fresh = false;
+        fighter.x = fighter.x + Fixed::raw(fighter.gameplay.velocity);
+        if (fighter.y > Fixed::pixels(stage.ground) || fighter.vertical_speed > zero) {
+            move_actor(fighter, character, rules, stage, true);
+        }
         return;
     }
     if (!first_tick) {
         advance(fighter.motion_tick);
+    }
+    if (fighter.gameplay.ability != no_attack) {
+        advance_ability(fighter, character, stage, rules);
+        return;
     }
     if (fighter.down > 0) {
         set_motion(fighter, Motion::Knockdown);
@@ -255,9 +539,14 @@ void advance_fighter(FighterState& fighter, const Character& character, const St
     fighter.knockback = {};
     if (fighter.attack_slot != no_attack) {
         if (fighter.motion_tick < static_cast<unsigned>(character.attacks[fighter.attack_slot].length())) {
+            fighter.x = fighter.x + Fixed::raw(fighter.gameplay.velocity);
+            if (fighter.y > Fixed::pixels(stage.ground) || fighter.vertical_speed > zero) {
+                move_actor(fighter, character, rules, stage, true);
+            }
             return;
         }
         fighter.clear_attack();
+        fighter.gameplay.velocity = 0;
     }
     set_motion(fighter, move_actor(fighter, character, rules, stage, false));
 }
@@ -296,17 +585,44 @@ RoundResult resolve_round(const MatchState& state, const std::array<Character, 2
 }
 }
 
-Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_t seed, Stage stage)
-    : characters_(std::move(characters)), rules_(rules), stage_(std::move(stage)) {
+Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_t seed, Stage stage, InputLayout layout)
+    : characters_(std::move(characters)), rules_(rules), stage_(std::move(stage)), layout_(std::move(layout)) {
+    if (layout_.size() > action_capacity) throw std::invalid_argument("Too many logical input actions.");
+    extended_ = !layout_.empty() || std::ranges::any_of(characters_, [](const Character& character) {
+        return character.attacks.size() > action_names.size() || character.gameplay != GameplayDefinition{} ||
+            character.commands.size() > max_commands || std::ranges::any_of(character.commands, &Command::extended) ||
+            std::ranges::any_of(character.attacks, [](const Attack& attack) {
+                return attack.airborne_script || !attack.animation.empty() || !attack.lua_condition.empty() ||
+                    attack.minimum_combo || attack.maximum_combo;
+            });
+    });
     state_.rng = seed == 0 ? 1 : seed;
     for (std::size_t i = 0; i < state_.fighters.size(); ++i) {
         auto& fighter = state_.fighters[i];
+        auto& attacks = characters_[i].attacks;
+        if (attacks.size() > action_names.size()) {
+            std::ranges::sort(std::span(attacks).subspan(action_names.size()), {}, &Attack::id);
+        }
         fighter.id = static_cast<std::uint32_t>(i + 1);
         fighter.x = Fixed::pixels(stage_.spawn[i]);
         fighter.y = Fixed::pixels(stage_.ground);
         fighter.face_right = (i == 0) == (stage_.spawn[0] <= stage_.spawn[1]);
         fighter.health = characters_[i].max_health;
         fighter.meter = characters_[i].meter_start;
+        auto& gameplay = characters_[i].gameplay;
+        std::ranges::sort(gameplay.resources, {}, &ResourceDefinition::id);
+        std::ranges::sort(gameplay.abilities, {}, &MovementAbility::id);
+        std::ranges::sort(gameplay.states, {}, &StateDefinition::id);
+        std::ranges::sort(gameplay.transitions, {}, &StateTransition::id);
+        fighter.gameplay.usage.resize(gameplay.abilities.size());
+        fighter.gameplay.state = gameplay_index(gameplay.states, gameplay.initial_state);
+        for (const auto& resource : gameplay.resources) fighter.gameplay.resources.push_back(resource.initial);
+        if (valid_script_name(gameplay.intro_cue)) {
+            ScriptName name{};
+            std::ranges::copy(gameplay.intro_cue, name.begin());
+            queue_cue(i, no_attack, 0, name);
+        }
+        if (extended_) fighter.commands.buffered.resize(characters_[i].commands.size());
     }
 }
 
@@ -370,11 +686,11 @@ TickEvents Match::step(const PlayerInputs& inputs) {
         ? fighters[0].face_right : fighters[0].x < fighters[1].x;
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         auto& actor = fighters[i];
-        if (!frozen && actor.attack_slot == no_attack) {
+        if (!frozen && actor.attack_slot == no_attack && actor.gameplay.ability == no_attack) {
             actor.face_right = (i == 0) == first_is_left;
         }
-        actor.input.record(inputs[i], !frozen);
-        sample_commands(actor, characters_[i], rules_);
+        actor.input.record({inputs[i].bits & input_mask(layout_)}, !frozen);
+        sample_commands(actor, characters_[i], rules_, layout_, !frozen);
     }
     if (frozen) {
         if (state_.super_freeze > 0) {
@@ -395,7 +711,22 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     }
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         auto& actor = fighters[i];
-        if (can_start(actor, stage_) && start_attack(actor, characters_[i], events, state_.tick, script_requests[i])) {
+        unsigned evaluations = 0;
+        const auto condition = [&](std::string_view name) {
+            if (name.empty()) return true;
+            if (!characters_[i].script.enabled || !characters_[i].script.gameplay ||
+                actor.script.fault != ScriptFault::None || evaluations >= 16) return false;
+            ++evaluations;
+            const auto checked = run_character_script(i, ScriptEvent::GameplayCondition, events, name);
+            return checked.state.fault == ScriptFault::None && checked.condition;
+        };
+        for (auto& usage : actor.gameplay.usage) if (usage.cooldown) --usage.cooldown;
+        transition_state(actor, characters_[i], stage_, layout_, condition);
+        const auto& opponent = fighters[1 - i];
+        const int combo = opponent.stun || opponent.down || opponent.wake ? opponent.combo_hits : 0;
+        const auto previous_ability = actor.gameplay.ability;
+        if (start_attack(actor, characters_[i], events, state_.tick, script_requests[i], stage_, layout_, condition,
+                combo, feedback_[i])) {
             const auto& move = characters_[i].attacks[actor.attack_slot].advanced;
             schedule_cue(i, actor.attack_slot, CueTrigger::Activation);
             if (move.super_freeze > 0) {
@@ -403,6 +734,10 @@ TickEvents Match::step(const PlayerInputs& inputs) {
                 events.items[events.count++] = {state_.tick, actor.id, EventKind::SuperStarted,
                     actor.motion, 0, {}, move.super_freeze, fighters[1 - i].id};
             }
+        }
+        if (actor.gameplay.ability != previous_ability && actor.gameplay.ability != no_attack &&
+            characters_[i].script.enabled && characters_[i].script.gameplay && actor.script.fault == ScriptFault::None) {
+            run_character_script(i, ScriptEvent::Movement, events);
         }
     }
     if (state_.super_freeze > 0) {
@@ -422,7 +757,10 @@ TickEvents Match::step(const PlayerInputs& inputs) {
             actor.combo_hits = actor.combo_damage = 0;
             actor.combo_scale = 100;
         }
+        const bool was_airborne = actor.y > Fixed::pixels(stage_.ground) || actor.vertical_speed > zero;
         advance_fighter(actor, characters_[i], stage_, rules_, state_.tick == 0);
+        if (was_airborne && actor.y == Fixed::pixels(stage_.ground) && actor.vertical_speed <= zero)
+            for (auto& usage : actor.gameplay.usage) usage.spent = 0;
         bound_actor(actor, frame(i), stage_);
     }
     const std::size_t left = first_is_left ? 0 : 1;
@@ -432,6 +770,11 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     resolve_contacts(events);
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         emit_animation(events, state_.tick, fighters[i], characters_[i], previous[i] != fighters[i].motion);
+        auto& gameplay = fighters[i].gameplay;
+        if (gameplay.ability != no_attack &&
+            gameplay.ability_frame >= characters_[i].gameplay.abilities[gameplay.ability].length()) {
+            end_ability(gameplay);
+        }
     }
     emit_cues(events);
     if (state_.round_ticks != std::numeric_limits<std::uint32_t>::max()) {
@@ -439,6 +782,16 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     }
     state_.result = resolve_round(state_, characters_, stage_);
     if (state_.result != RoundResult::Fighting) {
+        state_.cues = {};
+        for (std::size_t i = 0; i < fighters.size(); ++i) {
+            const auto& cue = characters_[i].gameplay.outro_cue;
+            if (valid_script_name(cue)) {
+                ScriptName name{};
+                std::ranges::copy(cue, name.begin());
+                queue_cue(i, no_attack, 0, name);
+            }
+        }
+        emit_cues(events);
         state_.cues = {};
         events.items[events.count++] = {state_.tick, 0, EventKind::RoundEnded,
             Motion::Idle, 0, {}, static_cast<int>(state_.result)};
@@ -457,7 +810,8 @@ ScriptResult Match::run_character_script(std::size_t player, ScriptEvent event, 
     const auto& opponent = state_.fighters[1 - player];
     const ScriptContext context{event, state_.round_ticks, fighter.id, opponent.id,
         fighter.health, opponent.health, fighter.meter, fighter.commands.recent(0),
-        fighter.input.held(), fighter.input.pressed(), motion_names[static_cast<std::size_t>(fighter.motion)], cue};
+        fighter.input.held(), fighter.input.pressed(), motion_names[static_cast<std::size_t>(fighter.motion)], cue,
+        &layout_, &characters_[player], &fighter.gameplay};
     auto result = run_script(characters_[player].script, context, fighter.script, state_.rng);
     fighter.script = result.state;
     state_.rng = result.rng;
@@ -467,6 +821,11 @@ ScriptResult Match::run_character_script(std::size_t player, ScriptEvent event, 
     } else if (!script_name(result.cue).empty()) {
         queue_cue(player, no_attack, result.delay, result.cue);
     }
+    if (result.state_change != no_attack && result.state_change != fighter.gameplay.state) {
+        fighter.gameplay.state = result.state_change;
+        fighter.gameplay.state_age = 0;
+    }
+    if (result.resource != no_attack) fighter.gameplay.resources[result.resource] = static_cast<std::uint16_t>(result.resource_value);
     return result;
 }
 }

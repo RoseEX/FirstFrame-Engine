@@ -169,6 +169,17 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
                 text_at(renderer_, bar_x, 82, std::to_string(opponent.combo_hits) + " hits / " +
                     std::to_string(opponent.combo_damage) + " damage");
             }
+            float gauge_y = 97;
+            for (std::size_t index = 0; index < actor.gameplay.resources.size(); ++index) {
+                const auto& resource = match.character(i).gameplay.resources[index];
+                if (!resource.gauge) continue;
+                text_at(renderer_, bar_x, gauge_y, resource.name.substr(0, 18));
+                const float gauge_x = bar_x + 153;
+                fill(renderer_, {gauge_x, gauge_y + 2, 100, 6}, {14, 21, 33, 255});
+                fill(renderer_, {gauge_x, gauge_y + 2, 100.0f * actor.gameplay.resources[index] / resource.maximum, 6},
+                    teams[i]);
+                gauge_y += 12;
+            }
         }
     }
 

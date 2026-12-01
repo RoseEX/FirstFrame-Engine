@@ -4,11 +4,30 @@
 
 namespace firstframe {
 
+std::optional<Control> find_action(const InputLayout& layout, std::string_view id) {
+    if (layout.empty()) {
+        const auto found = std::ranges::find(legacy_action_ids, id);
+        if (found != legacy_action_ids.end()) return action_control(found - legacy_action_ids.begin());
+    } else {
+        const auto found = std::ranges::find(layout, id, &InputAction::id);
+        if (found != layout.end()) {
+            const auto index = std::ranges::count_if(layout, [id](const InputAction& action) { return action.id < id; });
+            if (index < action_capacity) return action_control(index);
+        }
+    }
+    return std::nullopt;
+}
+
+InputBits input_mask(const InputLayout& layout) {
+    const auto actions = layout.empty() ? legacy_action_ids.size() : layout.size();
+    return actions >= action_capacity ? ~InputBits{0} : (InputBits{1} << (direction_count + actions)) - 1;
+}
+
 InputFrame InputState::pressed() const {
-    return {static_cast<std::uint8_t>(history[0].bits & ~history[1].bits)};
+    return {history[0].bits & ~history[1].bits};
 }
 InputFrame InputState::released() const {
-    return {static_cast<std::uint8_t>(history[1].bits & ~history[0].bits)};
+    return {history[1].bits & ~history[0].bits};
 }
 
 void InputState::record(InputFrame frame, bool advance_buffer) {
@@ -17,7 +36,7 @@ void InputState::record(InputFrame frame, bool advance_buffer) {
     count = std::min<std::uint8_t>(count + 1, history_size);
     for (std::size_t i = 0; i < action_ages.size(); ++i) {
         auto& age = action_ages[i];
-        if (pressed().has(default_action_priority[i])) {
+        if (pressed().has(action_control(i))) {
             age = 0;
         } else if (advance_buffer && age < expired) {
             ++age;

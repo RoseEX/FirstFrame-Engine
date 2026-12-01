@@ -1,4 +1,5 @@
 #include "simulation/script.hpp"
+#include "simulation/character.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -228,8 +229,9 @@ int push(lua_State* vm, lua_Integer value) {
 int read_only(lua_State* vm) { return luaL_error(vm, "Use locals and the FirstFrame API."); }
 
 void require_effects(lua_State* vm) {
-    if (invocation(vm).context.event == ScriptEvent::CinematicCondition) {
-        luaL_error(vm, "Cinematic conditions can only read gameplay state.");
+    if (invocation(vm).context.event == ScriptEvent::CinematicCondition ||
+        invocation(vm).context.event == ScriptEvent::GameplayCondition) {
+        luaL_error(vm, "Conditions can only read gameplay state.");
     }
 }
 
@@ -282,13 +284,15 @@ int random(lua_State* vm) {
 }
 
 Control control_arg(lua_State* vm) {
-    static constexpr std::array<std::string_view, 8> keys{"Left", "Right", "Down", "Up", "L", "M", "H", "S"};
+    static constexpr std::array<std::string_view, 4> keys{"Left", "Right", "Down", "Up"};
     const auto key = string_arg(vm, 1);
     const auto found = std::ranges::find(keys, key);
-    if (found == keys.end()) {
-        luaL_argerror(vm, 1, "unknown logical input");
-    }
-    return static_cast<Control>(found - keys.begin());
+    if (found != keys.end()) return static_cast<Control>(found - keys.begin());
+    const auto* layout = invocation(vm).context.layout;
+    static const InputLayout defaults;
+    const auto action = find_action(layout ? *layout : defaults, key);
+    if (!action) luaL_argerror(vm, 1, "unknown logical input");
+    return *action;
 }
 
 int held(lua_State* vm) {
@@ -309,13 +313,12 @@ int attack(lua_State* vm) {
     if (call.result.attack_slot != no_script_attack) {
         return luaL_error(vm, "Only one attack may be requested per tick.");
     }
-    const auto action = control_arg(vm);
-    if (action < Control::Light) {
-        return luaL_argerror(vm, 1, "expected an L, M, H, or S move");
-    }
+    const auto id = string_arg(vm, 1);
+    const auto move = call.context.character ? attack_index(*call.context.character, id) : no_attack;
+    if (move == no_attack) return luaL_argerror(vm, 1, "unknown attack ID");
     call.result.attack = {static_cast<int>(integer_arg(vm, 2, 0, 10000)),
         static_cast<int>(integer_arg(vm, 3, 0, 600)), static_cast<int>(integer_arg(vm, 4, 0, 64))};
-    call.result.attack_slot = static_cast<std::uint8_t>(static_cast<int>(action) - static_cast<int>(Control::Light));
+    call.result.attack_slot = move;
     return 0;
 }
 
@@ -331,13 +334,56 @@ int cue(lua_State* vm) {
     return 0;
 }
 
+int authored_resource(lua_State* vm) {
+    const auto& call = invocation(vm);
+    if (!call.context.character || !call.context.gameplay) return luaL_error(vm, "No authored gameplay context.");
+    const auto index = gameplay_index(call.context.character->gameplay.resources, string_arg(vm, 1));
+    if (index == no_attack) return luaL_argerror(vm, 1, "unknown resource ID");
+    return push(vm, call.result.resource == index ? call.result.resource_value : call.context.gameplay->resources[index]);
+}
+
+int change_resource(lua_State* vm) {
+    require_effects(vm);
+    auto& call = invocation(vm);
+    if (!call.definition.gameplay || !call.context.character || call.result.resource != no_attack)
+        return luaL_error(vm, "The gameplay capability allows one resource update per invocation.");
+    const auto& definitions = call.context.character->gameplay.resources;
+    const auto index = gameplay_index(definitions, string_arg(vm, 1));
+    if (index == no_attack) return luaL_argerror(vm, 1, "unknown resource ID");
+    call.result.resource = index;
+    call.result.resource_value = static_cast<int>(integer_arg(vm, 2, 0, definitions[index].maximum));
+    return 0;
+}
+
+int request_movement(lua_State* vm) {
+    auto& call = invocation(vm);
+    if (!call.definition.gameplay || !call.context.character || call.context.event != ScriptEvent::Tick ||
+        call.result.movement != no_attack)
+        return luaL_error(vm, "The gameplay capability allows one movement request per tick.");
+    const auto index = gameplay_index(call.context.character->gameplay.abilities, string_arg(vm, 1));
+    if (index == no_attack) return luaL_argerror(vm, 1, "unknown movement ability ID");
+    call.result.movement = index;
+    return 0;
+}
+
+int request_state(lua_State* vm) {
+    require_effects(vm);
+    auto& call = invocation(vm);
+    if (!call.definition.gameplay || !call.context.character)
+        return luaL_error(vm, "State changes require the gameplay capability.");
+    const auto index = gameplay_index(call.context.character->gameplay.states, string_arg(vm, 1));
+    if (index == no_attack) return luaL_argerror(vm, 1, "unknown state ID");
+    call.result.state_change = index;
+    return 0;
+}
+
 int fields(lua_State* vm) {
     const auto& call = invocation(vm);
     const auto key = lua_type(vm, 2) == LUA_TSTRING ? string_arg(vm, 2) : std::string_view{};
     const auto& context = call.context;
     if (key == "version") return push(vm, script_api_version);
     if (key == "event") {
-        static constexpr std::array<std::string_view, 3> names{"tick", "cinematic_condition", "cinematic"};
+        static constexpr std::array<std::string_view, 5> names{"tick", "cinematic_condition", "cinematic", "condition", "movement"};
         return push(vm, names[static_cast<std::size_t>(context.event)]);
     }
     if (key == "tick") return push(vm, context.gameplay_tick);
@@ -350,11 +396,23 @@ int fields(lua_State* vm) {
     if (key == "motion") return push(vm, context.motion);
     if (key == "state") return push(vm, script_name(call.result.state.state));
     if (key == "state_age") return push(vm, call.result.state.age);
-    if (key == "cue") return push(vm, context.cue);
+    if (key == "cue") return push(vm, context.event == ScriptEvent::GameplayCondition ? std::string_view{} : context.cue);
+    if (key == "condition") return push(vm, context.event == ScriptEvent::GameplayCondition ? context.cue : std::string_view{});
+    if (key == "ability") {
+        const auto index = context.gameplay ? context.gameplay->ability : no_attack;
+        return push(vm, index == no_attack ? std::string_view{} :
+            std::string_view(context.character->gameplay.abilities[index].id));
+    }
+    if (key == "character_state") {
+        const auto index = context.gameplay ? context.gameplay->state : no_attack;
+        return push(vm, index == no_attack ? std::string_view{} :
+            std::string_view(context.character->gameplay.states[index].id));
+    }
     static constexpr std::array functions{
         luaL_Reg{"get", get_resource}, luaL_Reg{"set", set_resource}, luaL_Reg{"transition", transition},
         luaL_Reg{"random", random}, luaL_Reg{"held", held}, luaL_Reg{"pressed", pressed},
-        luaL_Reg{"attack", attack}, luaL_Reg{"trigger", cue}};
+        luaL_Reg{"attack", attack}, luaL_Reg{"trigger", cue}, luaL_Reg{"resource", authored_resource},
+        luaL_Reg{"set_resource", change_resource}, luaL_Reg{"move", request_movement}, luaL_Reg{"change_state", request_state}};
     const auto found = std::ranges::find_if(functions, [key](luaL_Reg function) { return key == function.name; });
     if (found == functions.end()) {
         lua_pushnil(vm);
@@ -394,7 +452,8 @@ int execute(lua_State* vm) {
         lua_pop(vm, 1);
     }
     lua_call(vm, 0, 1);
-    if (invocation(vm).context.event == ScriptEvent::CinematicCondition &&
+    if ((invocation(vm).context.event == ScriptEvent::CinematicCondition ||
+        invocation(vm).context.event == ScriptEvent::GameplayCondition) &&
         !lua_isnil(vm, -1) && !lua_isboolean(vm, -1)) {
         return luaL_error(vm, "A cinematic condition must return nil or a boolean.");
     }
@@ -449,7 +508,9 @@ ScriptResult run_script(const ScriptDefinition& definition, const ScriptContext&
             (status == LUA_ERRMEM ? ScriptFault::Memory : ScriptFault::Runtime);
         return failed;
     }
-    if (context.event == ScriptEvent::CinematicCondition) {
+    if (context.event == ScriptEvent::GameplayCondition) {
+        result.condition = lua_isboolean(vm.get(), -1) && lua_toboolean(vm.get(), -1);
+    } else if (context.event == ScriptEvent::CinematicCondition) {
         result.condition = lua_isnil(vm.get(), -1) || lua_toboolean(vm.get(), -1);
     } else if (context.event == ScriptEvent::Tick && !call.transitioned &&
         !script_name(result.state.state).empty() && result.state.age < std::numeric_limits<std::uint32_t>::max()) {

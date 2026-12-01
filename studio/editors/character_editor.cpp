@@ -112,6 +112,7 @@ void CharacterEditor::reset() {
     animation_active_ = open_animation_ = open_stages_ = play_requested_ = false;
     box_start_.reset();
     copied_boxes_.clear();
+    custom_animation_.clear();
     source_file_.clear();
     diagnostic_.clear();
     last_marker_.clear();
@@ -144,7 +145,7 @@ void CharacterEditor::play() { play_requested_ = true; }
 
 void CharacterEditor::use_sprite(Project& project, const std::filesystem::path& manifest, const std::string& path) {
     if (!animation_active_ || playing_ || selected_ >= project.characters.size()) return;
-    auto& frames = project.characters[selected_].animations[motion_].frames;
+    auto& frames = selected_animation(project.characters[selected_]).frames;
     if (frame_ >= frames.size()) return;
     try {
         const auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, path)));
@@ -195,12 +196,22 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
             draw_movement(project, manifest, ticks);
             ImGui::EndTabItem();
         }
-        if (!project.characters.empty() && ImGui::BeginTabItem("Attacks")) {
+        const auto open_attack_editor = combat_.take_attack_editor_request();
+        if (!project.characters.empty() && ImGui::BeginTabItem("Attacks", nullptr,
+                open_attack_editor ? ImGuiTabItemFlags_SetSelected : 0)) {
             combat_.attacks(project.characters[selected_]);
             ImGui::EndTabItem();
         }
         if (!project.characters.empty() && ImGui::BeginTabItem("Commands")) {
-            combat_.commands(project.characters[selected_]);
+            combat_.commands(project.characters[selected_], project.actions);
+            ImGui::EndTabItem();
+        }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Assignments")) {
+            combat_.matrix(project.characters[selected_], project.actions);
+            ImGui::EndTabItem();
+        }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Gameplay")) {
+            combat_.gameplay(project.characters[selected_], project.actions);
             ImGui::EndTabItem();
         }
         if (!project.characters.empty() && ImGui::BeginTabItem("Scripts")) {
@@ -219,8 +230,13 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
             play_requested_ = false;
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Actions")) {
+            draw_actions(project);
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Controls")) {
-            draw_controls();
+            input_.configure(project.actions);
+            draw_controls(project.actions);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -257,19 +273,46 @@ void CharacterEditor::draw_character(Project& project) {
     edit_fixed("Gravity / tick", character.movement.gravity, 1.0f / Fixed::scale, 32);
 }
 
+Animation& CharacterEditor::selected_animation(Character& character) {
+    const auto index = gameplay_index(character.custom_animations, custom_animation_);
+    return index == no_attack ? character.animations[motion_] : character.custom_animations[index].clip;
+}
+
 void CharacterEditor::draw_animation(Character& character, const std::filesystem::path& manifest, unsigned ticks) {
     ImGui::TextUnformatted(character.name.c_str());
-    if (ImGui::BeginCombo("Motion", motion_names[motion_].data())) {
+    const auto custom = gameplay_index(character.custom_animations, custom_animation_);
+    if (ImGui::BeginCombo("Animation", custom == no_attack ? motion_names[motion_].data() :
+        character.custom_animations[custom].name.c_str())) {
         for (std::size_t i = 0; i < motion_names.size(); ++i) {
-            if (ImGui::Selectable(motion_names[i].data(), motion_ == i)) {
+            if (ImGui::Selectable(motion_names[i].data(), custom == no_attack && motion_ == i)) {
                 motion_ = i;
+                custom_animation_.clear();
                 frame_ = box_ = 0;
                 playing_ = false;
             }
         }
+        for (const auto& clip : character.custom_animations) {
+            ImGui::PushID(clip.id.c_str());
+            if (ImGui::Selectable(clip.name.c_str(), custom_animation_ == clip.id)) {
+                custom_animation_ = clip.id;
+                frame_ = box_ = 0;
+                playing_ = false;
+            }
+            ImGui::PopID();
+        }
         ImGui::EndCombo();
     }
-    auto& animation = character.animations[motion_];
+    if (character.custom_animations.size() < 256 && ImGui::Button("New custom animation")) {
+        auto& clip = character.custom_animations.emplace_back();
+        clip.id = new_object_id();
+        clip.name = "Animation " + std::to_string(character.custom_animations.size());
+        custom_animation_ = clip.id;
+        frame_ = box_ = 0;
+        playing_ = false;
+    }
+    if (const auto index = gameplay_index(character.custom_animations, custom_animation_); index != no_attack)
+        ImGui::InputText("Animation name", &character.custom_animations[index].name);
+    auto& animation = selected_animation(character);
     if (!animation.frames.empty()) frame_ = std::min(frame_, animation.frames.size() - 1);
     if (ImGui::Button(playing_ ? "Pause animation" : "Play animation") && !animation.frames.empty()) {
         playing_ = !playing_;
@@ -339,6 +382,7 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
         return;
     }
     ImGui::EndDisabled();
+    if (!playing_) slice_sheet(animation, manifest);
     draw_frame_canvas(animation.frames[frame_], character.sprite_appearance, manifest);
     draw_timeline(animation, manifest);
 }
@@ -346,11 +390,53 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
 void CharacterEditor::inspector(Project& project, const std::filesystem::path& manifest) {
     if (!animation_active_ || selected_ >= project.characters.size()) return;
     auto& character = project.characters[selected_];
-    auto& frames = character.animations[motion_].frames;
+    auto& frames = selected_animation(character).frames;
     if (frame_ < frames.size()) {
         ImGui::SeparatorText("Animation frame");
         draw_frame_properties(frames[frame_], character.sprite_appearance, manifest);
     }
+}
+
+void CharacterEditor::slice_sheet(Animation& animation, const std::filesystem::path& manifest) {
+    if (animation.frames[frame_].sprite.empty()) return;
+    if (ImGui::Button("Slice sprite sheet")) ImGui::OpenPopup("Sprite sheet grid");
+    if (!ImGui::BeginPopup("Sprite sheet grid")) return;
+    ImGui::InputInt("Columns", &sheet_columns_);
+    ImGui::InputInt("Rows", &sheet_rows_);
+    ImGui::InputInt("Frames to append", &sheet_frames_);
+    sheet_columns_ = std::clamp(sheet_columns_, 1, 256);
+    sheet_rows_ = std::clamp(sheet_rows_, 1, 256);
+    sheet_frames_ = std::clamp(sheet_frames_, 1, std::min(256, sheet_columns_ * sheet_rows_));
+    if (ImGui::Button("Append frames") && animation.frames.size() + sheet_frames_ <= 256) {
+        try {
+            const auto& original = animation.frames[frame_];
+            const auto asset = original.sprite;
+            const int duration = original.ticks;
+            const auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, asset)));
+            if (texture->w % sheet_columns_ || texture->h % sheet_rows_)
+                throw std::runtime_error("The image must divide evenly into the selected rows and columns.");
+            const int width = texture->w / sheet_columns_;
+            const int height = texture->h / sheet_rows_;
+            const auto first = animation.frames.size();
+            for (int index = 0; index < sheet_frames_; ++index) {
+                auto& frame = animation.frames.emplace_back();
+                frame.id = new_object_id();
+                frame.sprite = asset;
+                frame.source = {(index % sheet_columns_) * width, (index / sheet_columns_) * height, width, height};
+                frame.origin_x = width / 2;
+                frame.origin_y = height;
+                frame.ticks = duration;
+            }
+            frame_ = first;
+            box_ = 0;
+            diagnostic_.clear();
+            ImGui::CloseCurrentPopup();
+        } catch (const std::exception& failure) {
+            diagnostic_ = failure.what();
+        }
+    }
+    if (!diagnostic_.empty()) ImGui::TextWrapped("%s", diagnostic_.c_str());
+    ImGui::EndPopup();
 }
 
 void CharacterEditor::draw_frame_properties(AnimationFrame& frame, SpriteAppearance& appearance,
@@ -464,7 +550,7 @@ void CharacterEditor::draw_frame_properties(AnimationFrame& frame, SpriteAppeara
     }
 }
 
-void CharacterEditor::draw_timeline(const Animation& animation, const std::filesystem::path& manifest) {
+void CharacterEditor::draw_timeline(Animation& animation, const std::filesystem::path& manifest) {
     ImGui::SeparatorText("Timeline");
     const auto selected = frame_timeline(animation, frame_, playing_, [&](const AnimationFrame& frame, ImVec2 center) {
         if (frame.sprite.empty()) return;
@@ -603,7 +689,8 @@ void CharacterEditor::draw_movement(const Project& project, const std::filesyste
                 attack.enabled = false;
             }
         }
-        match_.emplace(std::move(characters), rules_);
+        match_.emplace(std::move(characters), rules_, 1, Stage{}, project.actions);
+        input_.configure(project.actions);
         match_paused_ = false;
         last_marker_.clear();
         input_.clear();
@@ -636,8 +723,7 @@ void CharacterEditor::draw_movement(const Project& project, const std::filesyste
         const Canvas canvas(230, scale);
         for (std::size_t i = 0; i < match_->state().fighters.size(); ++i) {
             const auto& actor = match_->state().fighters[i];
-            const auto& clip = animation_for(match_->character(i), actor.motion);
-            const auto* frame = clip.frames.empty() ? nullptr : &clip.frames[sample(clip, actor.motion_tick).index];
+            const auto* frame = match_->frame(i);
             bool rendered = false;
             if (frame && !frame->sprite.empty()) {
                 try {
@@ -681,7 +767,59 @@ void CharacterEditor::draw_movement(const Project& project, const std::filesyste
     ImGui::TextUnformatted(last_marker_.c_str());
 }
 
-void CharacterEditor::draw_controls() {
+void CharacterEditor::draw_actions(Project& project) {
+    auto& actions = project.actions;
+    if (actions.empty()) {
+        ImGui::TextWrapped("The project uses the default Light, Medium, Heavy and Special layout.");
+        const auto start = [&](std::size_t count) {
+            static constexpr std::array names{"Light", "Medium", "Heavy", "Special", "Extra 1", "Extra 2"};
+            static constexpr std::array first{"F", "G", "H", "J", "K", "L"};
+            static constexpr std::array second{"Keypad 1", "Keypad 2", "Keypad 3", "Keypad 4", "Keypad 5", "Keypad 6"};
+            static constexpr std::array pad{"west", "north", "east", "south", "leftshoulder", "rightshoulder"};
+            for (std::size_t index = 0; index < count; ++index) {
+                auto id = index < action_names.size() ? std::string(action_names[index]) : new_object_id();
+                actions.push_back({std::move(id), names[index], {first[index], second[index]}, pad[index]});
+            }
+        };
+        if (ImGui::Button("Three buttons")) start(3);
+        ImGui::SameLine();
+        if (ImGui::Button("Four buttons")) start(4);
+        ImGui::SameLine();
+        if (ImGui::Button("Six buttons")) start(6);
+        ImGui::SameLine();
+        if (ImGui::Button("Custom layout")) actions.push_back({new_object_id(), "Action"});
+    }
+    if (!actions.empty() && actions.size() < action_capacity && ImGui::Button("Add action"))
+        actions.push_back({new_object_id(), "Action " + std::to_string(actions.size() + 1)});
+    for (auto action = actions.begin(); action != actions.end();) {
+        ImGui::PushID(action->id.c_str());
+        bool remove = false;
+        if (ImGui::CollapsingHeader((action->name + "##Action").c_str())) {
+            ImGui::InputText("Name", &action->name);
+            ImGui::InputText("P1 default key", &action->keys[0]);
+            ImGui::InputText("P2 default key", &action->keys[1]);
+            ImGui::InputText("Default gamepad button", &action->button);
+            ImGui::TextWrapped("ID %s", action->id.c_str());
+            const bool referenced = std::ranges::any_of(project.characters, [&](const Character& character) {
+                return std::ranges::any_of(character.commands, [&](const Command& command) {
+                    return std::ranges::find(command.actions, action->id) != command.actions.end() ||
+                        std::ranges::find(command.sequence, action->id) != command.sequence.end();
+                });
+            }) || std::ranges::any_of(project.characters, [&](const Character& character) {
+                return std::ranges::any_of(character.gameplay.transitions, [&](const StateTransition& rule) {
+                    return rule.action == action->id;
+                });
+            });
+            ImGui::BeginDisabled(referenced || actions.size() == 1);
+            remove = ImGui::Button("Remove action");
+            ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+        action = remove ? actions.erase(action) : std::next(action);
+    }
+}
+
+void CharacterEditor::draw_controls(const InputLayout& actions) {
     constexpr const char* policies[] = {"Neutral", "Left / Down wins", "Right / Up wins"};
     int horizontal = static_cast<int>(rules_.horizontal);
     int vertical = static_cast<int>(rules_.vertical);
@@ -700,11 +838,15 @@ void CharacterEditor::draw_controls() {
         ImGui::TableSetupColumn("Player 1");
         ImGui::TableSetupColumn("Player 2");
         ImGui::TableHeadersRow();
-        for (std::size_t control = 0; control < control_names.size(); ++control) {
+        const auto count = actions.empty() ? control_names.size() : direction_count + actions.size();
+        for (std::size_t row = 0; row < count; ++row) {
+            const bool fixed = actions.empty() || row < direction_count;
+            const auto control = fixed ? row :
+                static_cast<std::size_t>(*find_action(actions, actions[row - direction_count].id));
             ImGui::PushID(static_cast<int>(control));
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(control_names[control]);
+            ImGui::TextUnformatted(fixed ? control_names[control] : actions[row - direction_count].name.c_str());
             for (std::size_t player = 0; player < input_.keys.size(); ++player) {
                 ImGui::PushID(static_cast<int>(player));
                 ImGui::TableSetColumnIndex(static_cast<int>(player + 1));

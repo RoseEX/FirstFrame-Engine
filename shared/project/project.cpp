@@ -3,6 +3,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <random>
 #include <set>
@@ -90,10 +91,45 @@ Json read_document(const fs::path& path) {
     });
 }
 
+InputLayout read_layout(const Json& rows) {
+    if (!rows.is_array() || rows.size() > action_capacity)
+        throw std::runtime_error("A project supports up to 60 gameplay actions.");
+    InputLayout layout;
+    std::set<std::string> ids;
+    for (const auto& row : rows) {
+        InputAction action{row.at("id").get<std::string>(), row.at("name").get<std::string>(),
+            row.value("keys", std::array<std::string, 2>{}), row.value("button", std::string{})};
+        const auto text = [](const std::string& value) {
+            return value.size() <= 100 && value.find_first_of("\r\n\t") == value.npos &&
+                value.find('\0') == value.npos;
+        };
+        if ((!valid_object_id(action.id) && std::ranges::find(legacy_action_ids, action.id) == legacy_action_ids.end()) ||
+            !ids.insert(action.id).second || action.name.find_first_not_of(' ') == action.name.npos ||
+            !text(action.name) || !text(action.button) || !std::ranges::all_of(action.keys, text))
+            throw std::runtime_error("Invalid action ID, name, or default binding.");
+        layout.push_back(std::move(action));
+    }
+    return layout;
+}
+
+void write_layout(Json& document, const InputLayout& layout) {
+    if (layout.empty() && !document.contains("inputActions")) return;
+    const auto previous = document.value("inputActions", Json::array());
+    auto rows = Json::array();
+    for (const auto& action : layout) {
+        const auto found = std::ranges::find_if(previous, [&](const Json& row) { return row.at("id") == action.id; });
+        auto row = found == previous.end() ? Json::object() : *found;
+        row.update(Json{{"id", action.id}, {"name", action.name}, {"keys", action.keys}, {"button", action.button}});
+        rows.push_back(std::move(row));
+    }
+    document["inputActions"] = std::move(rows);
+}
+
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
     if (!schema.is_number_integer() ||
-        (schema != 1 && schema != 2 && schema != 3 && schema != 4 && schema != 5 && schema != project_schema_version)) {
+        (schema != 1 && schema != 2 && schema != 3 && schema != 4 && schema != 5 && schema != 6 &&
+            schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
     Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}, {}};
@@ -102,6 +138,22 @@ Project decode(const Json& document) {
     }
     if (schema >= 3) {
         project.stages = read_stages(document.at("stageDefinitions"));
+    }
+    if (schema >= 7) {
+        project.actions = read_layout(document.value("inputActions", Json::array()));
+        for (const auto& character : project.characters) {
+            for (const auto& command : character.commands) {
+                for (const auto& action : command.actions)
+                    if (!find_action(project.actions, action))
+                        throw std::runtime_error("A command references a missing input action.");
+                for (const auto& action : command.sequence)
+                    if (!find_action(project.actions, action))
+                        throw std::runtime_error("A command sequence references a missing input action.");
+            }
+            for (const auto& transition : character.gameplay.transitions)
+                if (!transition.action.empty() && !find_action(project.actions, transition.action))
+                    throw std::runtime_error("A state transition references a missing input action.");
+        }
     }
     validate(project);
     return project;
@@ -200,9 +252,10 @@ Project create_project(const fs::path& manifest, const std::string& name) {
 void create_project(const fs::path& manifest, const Project& project) {
     validate_path(manifest);
     validate(project);
-    const Json document{{"schemaVersion", project_schema_version}, {"id", project.id}, {"name", project.name},
+    Json document{{"schemaVersion", project_schema_version}, {"id", project.id}, {"name", project.name},
         {"characterDefinitions", write_characters(project.characters, Json::array())},
         {"stageDefinitions", write_stages(project.stages, Json::array())}};
+    write_layout(document, project.actions);
     decode(document);
     write_document(manifest, document, false);
 }
@@ -279,7 +332,28 @@ Json update_project(Json document, const Project& project) {
             }
         }
     }
+    if (document["schemaVersion"] < 7) {
+        if (document.contains("inputActions")) throw std::runtime_error("A legacy project already uses inputActions.");
+        for (const auto& character : previous) {
+            if (character.contains("gameplay")) throw std::runtime_error("A legacy character already uses gameplay.");
+            if (character.contains("customAnimations")) throw std::runtime_error("A legacy character already uses customAnimations.");
+            if (character.contains("script") && character.at("script").contains("gameplay"))
+                throw std::runtime_error("A legacy script already uses gameplay.");
+            if (!character.contains("combat")) continue;
+            const auto& combat = character.at("combat");
+            if (combat.contains("extraAttacks")) throw std::runtime_error("A legacy character already uses extraAttacks.");
+            for (const auto& command : combat.value("commands", Json::array()))
+                if (command.contains("input")) throw std::runtime_error("A legacy command already uses input.");
+            for (const auto& attack : combat.at("attacks")) {
+                if (attack.contains("gameplay")) throw std::runtime_error("A legacy attack already uses gameplay.");
+                for (const auto& route : attack.value("cancelRoutes", Json::array()))
+                    if (route.contains("attack") || route.contains("ability") || route.contains("luaCondition"))
+                        throw std::runtime_error("A legacy cancel route uses a reserved gameplay field.");
+            }
+        }
+    }
     document["schemaVersion"] = project_schema_version;
+    write_layout(document, project.actions);
     document["characterDefinitions"] = write_characters(project.characters, previous);
     document["stageDefinitions"] = write_stages(project.stages, document.value("stageDefinitions", Json::array()));
     decode(document);
@@ -314,6 +388,11 @@ Json read_recovery(const fs::path& path, const std::string& id) {
 void save_project(const fs::path& manifest, const Project& project) {
     validate_path(manifest);
     write_document(manifest, update_project(read_document(manifest), project), true);
+}
+
+void validate_project_draft(const fs::path& manifest, const Project& project) {
+    validate_path(manifest);
+    update_project(read_document(manifest), project);
 }
 
 void save_recovery(const fs::path& manifest, const Project& saved, const Project& draft) {

@@ -1,6 +1,20 @@
 #include "simulation/character.hpp"
 
 namespace firstframe {
+std::string_view attack_id(const Character& character, MoveIndex attack) {
+    if (attack < action_names.size()) return action_names[attack];
+    if (attack < character.attacks.size()) return character.attacks[attack].id;
+    return {};
+}
+
+MoveIndex attack_index(const Character& character, std::string_view id) {
+    if (id.empty()) return no_attack;
+    for (MoveIndex index = 0; index < character.attacks.size(); ++index) {
+        if (attack_id(character, index) == id) return index;
+    }
+    return no_attack;
+}
+
 
 Attack starter_attack(std::size_t slot) {
     constexpr std::array names{"Quick Jab", "Step Kick", "Hammer Strike", "Pulse"};

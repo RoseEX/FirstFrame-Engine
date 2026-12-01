@@ -173,6 +173,29 @@ struct Studio {
         }
     }
 
+    void validate_draft() {
+        try {
+            firstframe::validate_project_draft(active_path, *draft);
+            const auto validate_clip = [&](const firstframe::Animation& clip) {
+                for (const auto& frame : clip.frames) {
+                    if (!frame.sprite.empty() && !fs::is_regular_file(firstframe::sprite_path(active_path, frame.sprite)))
+                        throw std::runtime_error("Missing animation sprite: " + frame.sprite);
+                }
+            };
+            for (const auto& character : draft->characters) {
+                for (const auto& clip : character.animations) validate_clip(clip);
+                for (const auto& clip : character.custom_animations) validate_clip(clip.clip);
+                if (character.script.enabled && firstframe::scripting_available()) {
+                    const auto error = firstframe::validate_script(character.script.source);
+                    if (!error.empty()) throw std::runtime_error(character.name + ": " + error);
+                }
+            }
+            set_status("Project data and character assets validated.");
+        } catch (const std::exception& failure) {
+            set_status(failure.what(), true);
+        }
+    }
+
     void draw_assets() {
         if (!ImGui::TreeNodeEx("Assets", ImGuiTreeNodeFlags_DefaultOpen)) return;
         const auto now = std::chrono::steady_clock::now();
@@ -324,6 +347,10 @@ struct Studio {
             ImGui::PopStyleColor();
             ImGui::SetItemTooltip("Start or restart Local Match (F5)");
             ImGui::EndDisabled();
+            if (draft) {
+                ImGui::SameLine();
+                if (ImGui::Button("Validate")) validate_draft();
+            }
             if (!project || show_project_file) {
                 ImGui::TextWrapped("Enter an existing folder and a .ffproject filename.");
                 ImGui::BeginDisabled(dirty());

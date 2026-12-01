@@ -2,12 +2,56 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 
 namespace firstframe {
 namespace {
 constexpr std::uint8_t version = 5;
+constexpr std::uint8_t extended_version = 6;
+constexpr std::size_t extended_base = 8 + (3 + 7 * InputState::history_size + action_capacity - 4) * 2 +
+    3 * (max_projectiles + max_cinematic_cues);
 constexpr std::size_t script_attack_size = 6;
 constexpr std::size_t script_state_size = max_script_name + 4 + 1 + max_script_resources * (max_script_name + 4);
+std::size_t custom_state_size(const Character& character) {
+    return character.commands.size() + 22 + 2 * character.gameplay.resources.size() +
+        4 * character.gameplay.abilities.size();
+}
+
+std::uint64_t catalog_signature(const Match& match) {
+    std::uint64_t value = 14695981039346656037ull;
+    const auto add = [&](std::string_view text) {
+        for (auto c : text) value = (value ^ static_cast<std::uint8_t>(c)) * 1099511628211ull;
+        value = (value ^ 0xffu) * 1099511628211ull;
+    };
+    const auto& layout = match.layout();
+    if (layout.empty()) {
+        for (auto id : legacy_action_ids) add(id);
+    } else {
+        std::array<std::string_view, action_capacity> ids{};
+        for (std::size_t i = 0; i < layout.size(); ++i) ids[i] = layout[i].id;
+        std::ranges::sort(std::span(ids).first(layout.size()));
+        for (auto id : std::span(ids).first(layout.size())) add(id);
+    }
+    const auto add_ids = [&](const auto& items) {
+        add({});
+        for (const auto& item : items) add(item.id);
+    };
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto& character = match.character(i);
+        add(character.id);
+        add_ids(character.attacks);
+        add_ids(character.commands);
+        add_ids(character.gameplay.abilities);
+        add_ids(character.gameplay.states);
+        add_ids(character.gameplay.resources);
+        const auto& animations = character.custom_animations;
+        std::vector<std::string_view> animation_ids;
+        for (const auto& animation : animations) animation_ids.push_back(animation.id);
+        std::ranges::sort(animation_ids);
+        for (const auto id : animation_ids) add(id);
+    }
+    return value;
+}
 constexpr std::size_t snapshot_size = 1 + 8 + 4 + 4 + 2 + 1 +
     2 * (4 + 4 * 4 + 2 + 8 + 2 + 2 + 1 + 1 + 1 + InputState::history_size + 4 + 9) +
     2 * (CommandInput::capacity + 4 * 4 + 2 + 2 + 8 + 1 + 2 + 2 + 1) +
@@ -116,8 +160,13 @@ bool read_script_attack(Reader& reader, std::optional<ScriptAttack>& attack) {
 
 std::vector<std::uint8_t> Match::snapshot() const {
     std::vector<std::uint8_t> bytes;
-    bytes.reserve(snapshot_size);
-    write(bytes, version, 1);
+    const unsigned move_width = extended_ ? 4 : 1;
+    const unsigned input_width = extended_ ? 8 : 1;
+    const std::size_t action_count = extended_ ? action_capacity : 4;
+    bytes.reserve(snapshot_size + (extended_ ? extended_base +
+        custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0));
+    write(bytes, extended_ ? extended_version : version, 1);
+    if (extended_) write(bytes, catalog_signature(*this), 8);
     write(bytes, state_.tick, 8);
     write(bytes, state_.rng, 4);
     write(bytes, state_.round_ticks, 4);
@@ -133,13 +182,13 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, actor.motion_tick, 8);
         write(bytes, actor.health, 2);
         write(bytes, actor.stun, 2);
-        write(bytes, actor.attack_slot, 1);
+        write(bytes, actor.attack_slot, move_width);
         write(bytes, actor.attack_connected, 1);
         write(bytes, actor.input.count, 1);
         for (auto frame : actor.input.history) {
-            write(bytes, frame.bits, 1);
+            write(bytes, frame.bits, input_width);
         }
-        for (auto age : actor.input.action_ages) {
+        for (auto age : std::span(actor.input.action_ages).first(action_count)) {
             write(bytes, age, 1);
         }
         write(bytes, actor.meter, 2);
@@ -155,6 +204,7 @@ std::vector<std::uint8_t> Match::snapshot() const {
         for (auto matches : actor.commands.matches) {
             write(bytes, matches, 4);
         }
+        for (auto age : actor.commands.buffered) write(bytes, age, 1);
         write(bytes, actor.attack_generation, 8);
         write(bytes, static_cast<std::uint8_t>(actor.confirm), 1);
         write(bytes, actor.combo_hits, 2);
@@ -162,6 +212,20 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, actor.combo_scale, 1);
         write_script(bytes, actor.script);
         write_script_attack(bytes, actor.scripted_attack);
+        if (extended_) {
+            const auto& gameplay = actor.gameplay;
+            write(bytes, gameplay.state, 4);
+            write(bytes, gameplay.ability, 4);
+            write(bytes, gameplay.state_age, 4);
+            write(bytes, gameplay.ability_frame, 2);
+            write(bytes, static_cast<std::uint32_t>(gameplay.velocity), 4);
+            write(bytes, static_cast<std::uint32_t>(gameplay.distance), 4);
+            for (auto value : gameplay.resources) write(bytes, value, 2);
+            for (const auto& usage : gameplay.usage) {
+                write(bytes, usage.cooldown, 2);
+                write(bytes, usage.spent, 2);
+            }
+        }
     }
     write(bytes, state_.super_freeze, 2);
     write(bytes, state_.next_projectile_id, 8);
@@ -171,7 +235,7 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, static_cast<std::uint32_t>(shot.x.bits()), 4);
         write(bytes, static_cast<std::uint32_t>(shot.y.bits()), 4);
         write(bytes, shot.owner, 1);
-        write(bytes, shot.attack_slot, 1);
+        write(bytes, shot.attack_slot, move_width);
         write(bytes, shot.remaining, 2);
         write(bytes, shot.face_right, 1);
         write(bytes, shot.attack_generation, 8);
@@ -181,17 +245,27 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, cue.id, 8);
         write(bytes, cue.due, 8);
         write(bytes, cue.owner, 1);
-        write(bytes, cue.attack_slot, 1);
+        write(bytes, cue.attack_slot, move_width);
         write_name(bytes, cue.script_name);
     }
     return bytes;
 }
 
 bool Match::restore(std::span<const std::uint8_t> bytes) {
-    if (bytes.size() != snapshot_size || bytes.front() != version) {
+    const unsigned move_width = extended_ ? 4 : 1;
+    const unsigned input_width = extended_ ? 8 : 1;
+    const std::size_t action_count = extended_ ? action_capacity : 4;
+    const auto size = snapshot_size + (extended_ ? extended_base +
+        custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0);
+    if (bytes.size() != size || bytes.front() != (extended_ ? extended_version : version)) {
         return false;
     }
     Reader reader{bytes.subspan(1)};
+    if (extended_ && reader.read(8) != catalog_signature(*this)) return false;
+    const auto read_move = [&] {
+        const auto index = static_cast<MoveIndex>(reader.read(move_width));
+        return !extended_ && index == 255 ? no_attack : index;
+    };
     MatchState restored;
     restored.tick = reader.read(8);
     restored.rng = static_cast<std::uint32_t>(reader.read(4));
@@ -215,7 +289,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         actor.motion_tick = reader.read(8);
         actor.health = static_cast<int>(reader.read(2));
         actor.stun = static_cast<int>(reader.read(2));
-        actor.attack_slot = static_cast<std::uint8_t>(reader.read(1));
+        actor.attack_slot = read_move();
         const auto connected = reader.read(1);
         const auto count = reader.read(1);
         const auto floor = Fixed::pixels(stage_.ground);
@@ -243,9 +317,10 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         actor.face_right = facing != 0;
         actor.input.count = static_cast<std::uint8_t>(count);
         for (auto& frame : actor.input.history) {
-            frame.bits = static_cast<std::uint8_t>(reader.read(1));
+            frame.bits = reader.read(input_width);
+            if ((frame.bits & ~input_mask(layout_)) != 0) return false;
         }
-        for (auto& age : actor.input.action_ages) {
+        for (auto& age : std::span(actor.input.action_ages).first(action_count)) {
             age = static_cast<std::uint8_t>(reader.read(1));
             if (age > InputState::expired) {
                 return false;
@@ -293,6 +368,15 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
                 return false;
             }
         }
+        if (extended_) {
+            for (const auto& command : characters_[i].commands) {
+                const auto age = reader.read(1);
+                if (age > static_cast<unsigned>(command.buffer_ticks) ||
+                    (age && layout_.empty() && actor.commands.buffered.size() < max_commands && !command.extended()))
+                    return false;
+                actor.commands.buffered.push_back(static_cast<std::uint8_t>(age));
+            }
+        }
         actor.attack_generation = reader.read(8);
         const auto confirm = reader.read(1);
         actor.combo_hits = static_cast<int>(reader.read(2));
@@ -314,6 +398,36 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             (actor.scripted_attack && (actor.attack_slot == no_attack || !script.enabled || !script.attacks))) {
             return false;
         }
+        if (extended_) {
+            auto& gameplay = actor.gameplay;
+            const auto& definition = characters_[i].gameplay;
+            gameplay.state = static_cast<MoveIndex>(reader.read(4));
+            gameplay.ability = static_cast<MoveIndex>(reader.read(4));
+            gameplay.state_age = static_cast<std::uint32_t>(reader.read(4));
+            gameplay.ability_frame = static_cast<std::uint16_t>(reader.read(2));
+            gameplay.velocity = reader.fixed().bits();
+            gameplay.distance = reader.fixed().bits();
+            const bool inactive = gameplay.ability == no_attack;
+            if ((gameplay.state == no_attack ? gameplay.state_age != 0 : gameplay.state >= definition.states.size()) ||
+                gameplay.state_age > restored.tick || (inactive ?
+                    ((gameplay.velocity != 0 && actor.attack_slot == no_attack) ||
+                        gameplay.distance != 0 || gameplay.ability_frame != 0) :
+                    (gameplay.ability >= definition.abilities.size() || actor.attack_slot != no_attack ||
+                    gameplay.ability_frame >= definition.abilities[gameplay.ability].length())) ||
+                std::abs(std::int64_t(gameplay.velocity)) > Fixed::pixels(64).bits() ||
+                gameplay.distance < 0 || gameplay.distance > Fixed::pixels(4096).bits()) return false;
+            for (const auto& resource : definition.resources) {
+                const auto amount = reader.read(2);
+                if (amount > static_cast<unsigned>(resource.maximum)) return false;
+                gameplay.resources.push_back(static_cast<std::uint16_t>(amount));
+            }
+            for (const auto& ability : definition.abilities) {
+                const auto cooldown = reader.read(2), spent = reader.read(2);
+                if (cooldown > static_cast<unsigned>(ability.cooldown) || spent > static_cast<unsigned>(ability.uses))
+                    return false;
+                gameplay.usage.push_back({static_cast<std::uint16_t>(cooldown), static_cast<std::uint16_t>(spent)});
+            }
+        }
     }
     restored.super_freeze = static_cast<int>(reader.read(2));
     restored.next_projectile_id = reader.read(8);
@@ -326,7 +440,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         shot.x = reader.fixed();
         shot.y = reader.fixed();
         shot.owner = static_cast<std::uint8_t>(reader.read(1));
-        shot.attack_slot = static_cast<std::uint8_t>(reader.read(1));
+        shot.attack_slot = read_move();
         shot.remaining = static_cast<int>(reader.read(2));
         const auto facing = reader.read(1);
         shot.face_right = facing != 0;
@@ -340,9 +454,10 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             }
         } else {
             if (shot.id >= restored.next_projectile_id || shot.owner >= characters_.size() ||
-                shot.attack_slot >= default_action_priority.size() || facing > 1 || shot.remaining < 1 ||
+                shot.attack_slot >= characters_[shot.owner].attacks.size() || facing > 1 || shot.remaining < 1 ||
                 shot.x < Fixed::pixels(stage_.left - 256) || shot.x > Fixed::pixels(stage_.right + 256) ||
-                shot.y != Fixed::pixels(stage_.ground) || shot.attack_generation == 0 ||
+                shot.y < Fixed::pixels(stage_.ground) || shot.y > Fixed::pixels(stage_.ground + (extended_ ? 4096 : 0)) ||
+                shot.attack_generation == 0 ||
                 shot.attack_generation > restored.fighters[shot.owner].attack_generation) {
                 return false;
             }
@@ -359,7 +474,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         cue.id = reader.read(8);
         cue.due = reader.read(8);
         cue.owner = static_cast<std::uint8_t>(reader.read(1));
-        cue.attack_slot = static_cast<std::uint8_t>(reader.read(1));
+        cue.attack_slot = read_move();
         if (!read_name(reader, cue.script_name)) {
             return false;
         }
@@ -375,7 +490,9 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         }
         const auto& character = characters_[cue.owner];
         if (cue.attack_slot == no_attack) {
-            if (!character.script.enabled || !character.script.cinematics || cue.script_name == ScriptName{}) {
+            const auto label = script_name(cue.script_name);
+            if (label.empty() || ((!character.script.enabled || !character.script.cinematics) &&
+                (label != character.gameplay.intro_cue || cue.due != 0))) {
                 return false;
             }
         } else if (cue.attack_slot >= character.attacks.size() || cue.script_name != ScriptName{} ||
@@ -397,6 +514,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         return false;
     }
     state_ = restored;
+    for (auto& entries : feedback_) entries.clear();
     return true;
 }
 

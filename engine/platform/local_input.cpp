@@ -3,20 +3,27 @@
 
 namespace firstframe {
 namespace {
-constexpr LocalInput::PadMap default_pad{
+constexpr std::array default_pad{
     SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
     SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_UP,
     SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
     SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH
 };
+constexpr LocalInput::KeyMap first_keys{SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_S, SDL_SCANCODE_W,
+    SDL_SCANCODE_F, SDL_SCANCODE_G, SDL_SCANCODE_H, SDL_SCANCODE_J};
+constexpr LocalInput::KeyMap second_keys{SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP,
+    SDL_SCANCODE_KP_1, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_3, SDL_SCANCODE_KP_4};
+
+LocalInput::PadMap pad_defaults() {
+    LocalInput::PadMap map;
+    map.fill(SDL_GAMEPAD_BUTTON_INVALID);
+    std::ranges::copy(default_pad, map.begin());
+    return map;
+}
 }
 
 LocalInput::LocalInput(bool discover_pads)
-    : keys{{{SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_S, SDL_SCANCODE_W,
-            SDL_SCANCODE_F, SDL_SCANCODE_G, SDL_SCANCODE_H, SDL_SCANCODE_J},
-           {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP,
-            SDL_SCANCODE_KP_1, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_3, SDL_SCANCODE_KP_4}}},
-      buttons{default_pad, default_pad} {
+    : keys{first_keys, second_keys}, buttons{pad_defaults(), pad_defaults()} {
     if (!discover_pads) {
         return;
     }
@@ -26,6 +33,37 @@ LocalInput::LocalInput(bool discover_pads)
         attach(devices[i]);
     }
     SDL_free(devices);
+}
+
+void LocalInput::configure(const InputLayout& layout) {
+    if (layout == layout_) return;
+    const auto old_keys = keys;
+    const auto old_buttons = buttons;
+    keys = {first_keys, second_keys};
+    buttons = {pad_defaults(), pad_defaults()};
+    if (!layout.empty()) {
+        for (std::size_t player = 0; player < keys.size(); ++player) {
+            std::fill(keys[player].begin() + direction_count, keys[player].end(), SDL_SCANCODE_UNKNOWN);
+            std::fill(buttons[player].begin() + direction_count, buttons[player].end(), SDL_GAMEPAD_BUTTON_INVALID);
+            for (const auto& action : layout) {
+                const auto control = find_action(layout, action.id);
+                if (!control) continue;
+                const auto index = static_cast<std::size_t>(*control);
+                const auto prior = std::ranges::find(layout_, action.id, &InputAction::id);
+                if (prior != layout_.end() && prior->keys[player] == action.keys[player] && prior->button == action.button) {
+                    const auto previous = static_cast<std::size_t>(*find_action(layout_, action.id));
+                    keys[player][index] = old_keys[player][previous];
+                    buttons[player][index] = old_buttons[player][previous];
+                } else {
+                    keys[player][index] = SDL_GetScancodeFromName(action.keys[player].c_str());
+                    buttons[player][index] = SDL_GetGamepadButtonFromString(action.button.c_str());
+                }
+            }
+        }
+    }
+    layout_ = layout;
+    remap_.reset();
+    clear();
 }
 
 LocalInput::~LocalInput() {
@@ -134,7 +172,8 @@ PlayerInputs LocalInput::take() {
         for (std::size_t control = 0; control < keys[player].size(); ++control) {
             const auto key = keys[player][control];
             const auto button = buttons[player][control];
-            const bool joy = pad && (SDL_GetGamepadButton(pad, button) || tapped_buttons_[player][button]);
+            const bool joy = pad && button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT &&
+                (SDL_GetGamepadButton(pad, button) || tapped_buttons_[player][button]);
             if (held_keys_[key] || tapped_keys_[key] || joy) {
                 inputs[player].bits |= bit(static_cast<Control>(control));
             }

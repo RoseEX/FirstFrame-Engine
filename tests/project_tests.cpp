@@ -74,7 +74,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":7})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":8})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -85,6 +85,39 @@ TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected"
 
 TEST_CASE("The build exposes its FirstFrame version") {
     CHECK(version() == std::string_view{FIRSTFRAME_EXPECTED_VERSION});
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Custom gameplay action, attack, movement and state references survive saving") {
+    auto project = create_project(manifest, "Custom gameplay");
+    const auto action = new_object_id();
+    project.actions.push_back({action, "Kick", {"K", "Keypad 6"}, "rightshoulder"});
+    auto& character = project.characters.emplace_back();
+    character.id = new_object_id();
+    auto& attack = character.attacks.emplace_back(starter_attack(0));
+    attack.id = new_object_id();
+    auto& resource = character.gameplay.resources.emplace_back();
+    resource.id = new_object_id();
+    attack.resource = {resource.id, 5};
+    auto& ability = character.gameplay.abilities.emplace_back();
+    ability.id = new_object_id();
+    auto& route = attack.cancels.emplace_back();
+    route.id = new_object_id();
+    route.ability = ability.id;
+    auto& state = character.gameplay.states.emplace_back();
+    state.id = new_object_id();
+    character.gameplay.initial_state = state.id;
+    auto& command = character.commands.emplace_back();
+    command.id = new_object_id();
+    command.actions = {action};
+    command.destination = attack.id;
+    command.required_state = state.id;
+    command.context = AttackContext::Airborne;
+    save_project(manifest, project);
+    REQUIRE(load_project(manifest) == project);
+    const auto before = read();
+    project.actions.clear();
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == before);
 }
 
 TEST_CASE("Studio edit history undoes compound edits and drops redo when a new edit is made") {
@@ -165,7 +198,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their i
     project.characters.push_back(character);
     save_project(manifest, project);
     CHECK(load_project(manifest) == project);
-    CHECK(read().find("\"schemaVersion\": 6") != std::string::npos);
+    CHECK(read().find("\"schemaVersion\": 7") != std::string::npos);
     CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
 }
 
@@ -306,7 +339,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 3 keeps original combat and upgrades ex
     save_project(manifest, modified);
     CHECK(load_project(manifest) == modified);
     const auto valid = read();
-    CHECK(valid.find("\"schemaVersion\": 6") != std::string::npos);
+    CHECK(valid.find("\"schemaVersion\": 7") != std::string::npos);
     move.projectile_speed = 0;
     CHECK_THROWS(save_project(manifest, modified));
     CHECK(read() == valid);
@@ -321,7 +354,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 4 preserves expanded combat and migrate
     project.characters.push_back(character);
     save_project(manifest, project);
     auto legacy = read();
-    constexpr std::string_view current = "\"schemaVersion\": 6";
+    constexpr std::string_view current = "\"schemaVersion\": 7";
     const auto version_position = legacy.find(current);
     REQUIRE(version_position != std::string::npos);
     legacy[version_position + current.size() - 1] = '4';
@@ -377,7 +410,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 5 migrates to optional Lua scripts whil
     character.id = new_object_id();
     project.characters.push_back(character);
     save_project(manifest, project);
-    constexpr std::string_view current = "\"schemaVersion\": 6";
+    constexpr std::string_view current = "\"schemaVersion\": 7";
     auto legacy = read();
     const auto position = legacy.find(current);
     REQUIRE(position != std::string::npos);

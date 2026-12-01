@@ -18,6 +18,12 @@ const AdvancedAttack* current_attack(const FighterState& fighter, const Characte
 
 bool invulnerable(const FighterState& fighter, const Character& character) {
     const auto* move = current_attack(fighter, character);
+    if (fighter.gameplay.ability != no_attack) {
+        const auto& ability = character.gameplay.abilities[fighter.gameplay.ability];
+        const int frame = std::max(0, static_cast<int>(fighter.gameplay.ability_frame) - 1);
+        if (frame >= ability.invulnerable_start && frame - ability.invulnerable_start < ability.invulnerable_ticks)
+            return true;
+    }
     return fighter.motion == Motion::Knockdown || fighter.motion == Motion::WakeUp ||
         (move && move->invulnerable.contains(fighter.motion_tick));
 }
@@ -40,7 +46,7 @@ bool touches(WorldRect source, const std::vector<WorldRect>& hurtboxes) {
 }
 
 struct Contact {
-    std::uint8_t slot;
+    MoveIndex slot;
     bool push_right;
     std::size_t projectile = max_projectiles;
     bool blocked = false, armored = false, counter = false;
@@ -54,14 +60,14 @@ WorldRect Match::projectile_box(const ProjectileState& projectile) const {
     return place_box(attack.hitbox, projectile.x, projectile.y, projectile.face_right);
 }
 
-void Match::schedule_cue(std::size_t player, std::uint8_t slot, CueTrigger trigger) {
+void Match::schedule_cue(std::size_t player, MoveIndex slot, CueTrigger trigger) {
     const auto& cue = characters_[player].attacks[slot].advanced.cue;
     if (cue.trigger == trigger) {
         queue_cue(player, slot, cue.delay);
     }
 }
 
-void Match::queue_cue(std::size_t player, std::uint8_t slot, int delay, ScriptName name) {
+void Match::queue_cue(std::size_t player, MoveIndex slot, int delay, ScriptName name) {
     if (state_.next_cue_id == std::numeric_limits<std::uint64_t>::max()) {
         return;
     }
@@ -249,6 +255,11 @@ void Match::resolve_contacts(TickEvents& events) {
             defender.combo_hits = std::min(defender.combo_hits + 1, 65535);
             defender.combo_damage += damage;
             defender.combo_scale = hit->armored ? 100 : scale;
+            for (std::size_t resource = 0; resource < character.gameplay.resources.size(); ++resource) {
+                const auto& definition = character.gameplay.resources[resource];
+                attacker.gameplay.resources[resource] = static_cast<std::uint16_t>(std::min(definition.maximum,
+                    attacker.gameplay.resources[resource] + definition.on_hit));
+            }
         }
         const auto kind = hit->blocked ? EventKind::Blocked : (absorbed ? EventKind::Armored
             : (move.kind == AttackKind::Throw ? EventKind::Throw
@@ -258,6 +269,9 @@ void Match::resolve_contacts(TickEvents& events) {
             --defender.armor;
         } else {
             defender.clear_attack();
+            defender.gameplay.ability = no_attack;
+            defender.gameplay.ability_frame = 0;
+            defender.gameplay.velocity = defender.gameplay.distance = 0;
             defender.stun = hit->blocked ? attack.blockstun : stats.stun + (hit->counter ? move.counter_stun : 0);
             auto velocity = Fixed::pixels(stats.knockback);
             if (hit->blocked) {

@@ -27,12 +27,15 @@ public:
 private:
     void draw_character(Project& project);
     void draw_animation(Character& character, const std::filesystem::path& manifest, unsigned ticks);
+    Animation& selected_animation(Character& character);
+    void slice_sheet(Animation& animation, const std::filesystem::path& manifest);
     void draw_frame_properties(AnimationFrame& frame, SpriteAppearance& appearance, const std::filesystem::path& manifest);
-    void draw_timeline(const Animation& animation, const std::filesystem::path& manifest);
+    void draw_timeline(Animation& animation, const std::filesystem::path& manifest);
     void draw_frame_canvas(AnimationFrame& frame, const SpriteAppearance& appearance,
         const std::filesystem::path& manifest);
     void draw_movement(const Project& project, const std::filesystem::path& manifest, unsigned ticks);
-    void draw_controls();
+    void draw_controls(const InputLayout& actions);
+    void draw_actions(Project& project);
 
     SpriteCache sprites_;
     LocalInput input_;
@@ -42,6 +45,8 @@ private:
     std::optional<std::array<float, 2>> box_start_;
     std::vector<CollisionBox> copied_boxes_;
     std::string source_file_, diagnostic_, last_marker_;
+    std::string custom_animation_;
+    int sheet_columns_ = 1, sheet_rows_ = 1, sheet_frames_ = 1;
     std::uint64_t play_tick_ = 0;
     float zoom_ = 1.0f;
     bool playing_ = false, drawing_ = false, show_boxes_ = true;

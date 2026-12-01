@@ -154,6 +154,151 @@ int setting(const Json& object, const char* field, int fallback, int minimum, in
     return integer(object.value(field, Json(fallback)), minimum, maximum);
 }
 
+ResourceGate read_gate(const Json& data) {
+    return {string_field(data.value("resource", Json("")), 32, false), setting(data, "cost", 0, 0, 10000)};
+}
+
+GameplayDefinition read_gameplay(const Json& data) {
+    GameplayDefinition gameplay;
+    gameplay.walk = data.value("walk", true);
+    gameplay.jump = data.value("jump", true);
+    gameplay.crouch = data.value("crouch", true);
+    gameplay.initial_state = data.value("initialState", std::string{});
+    gameplay.intro_cue = string_field(data.value("introCue", Json("")), max_script_name, false);
+    gameplay.outro_cue = string_field(data.value("outroCue", Json("")), max_script_name, false);
+    for (const auto& cue : {gameplay.intro_cue, gameplay.outro_cue})
+        if (!cue.empty() && !valid_script_name(cue)) throw std::runtime_error("Invalid character cue name.");
+    const auto resources = data.value("resources", Json::array());
+    const auto abilities = data.value("abilities", Json::array());
+    const auto states = data.value("states", Json::array());
+    const auto movesets = data.value("movesets", Json::array());
+    const auto transitions = data.value("transitions", Json::array());
+    check_array(resources, 32);
+    check_array(abilities, 128);
+    check_array(states, 128);
+    check_array(movesets, 128);
+    check_array(transitions, 256);
+    std::set<std::string> ids;
+    for (const auto& row : resources) {
+        const auto maximum = setting(row, "maximum", 100, 1, 10000);
+        gameplay.resources.push_back({checked_id(row, ids), string_field(row.at("name"), 100, true),
+            maximum, setting(row, "initial", 0, 0, maximum), setting(row, "onHit", 0, 0, maximum),
+            row.value("gauge", true)});
+    }
+    ids.clear();
+    for (const auto& row : movesets)
+        gameplay.movesets.push_back({checked_id(row, ids), string_field(row.at("name"), 100, true)});
+    ids.clear();
+    for (const auto& row : states) {
+        gameplay.states.push_back({checked_id(row, ids), string_field(row.at("name"), 100, true),
+            string_field(row.value("moveset", Json("")), 32, false)});
+        if (!gameplay.states.back().moveset.empty() &&
+            gameplay_index(gameplay.movesets, gameplay.states.back().moveset) == no_attack)
+            throw std::runtime_error("A character state references a missing moveset.");
+    }
+    if (!gameplay.initial_state.empty() && gameplay_index(gameplay.states, gameplay.initial_state) == no_attack)
+        throw std::runtime_error("Initial character state is missing.");
+    ids.clear();
+    for (const auto& row : abilities) {
+        MovementAbility ability;
+        ability.id = checked_id(row, ids);
+        ability.name = string_field(row.at("name"), 100, true);
+        ability.kind = read_choice<AbilityKind>(row, "kind", ability_kind_names);
+        ability.context = read_choice<AttackContext>(row, "context", attack_context_names);
+        ability.enabled = row.value("enabled", true);
+        ability.allow_attacks = row.value("allowAttacks", false);
+        ability.preserve_momentum = row.value("preserveMomentum", false);
+        ability.speed = setting(row, "speed", 8, 0, 64);
+        ability.vertical = setting(row, "vertical", 0, -64, 64);
+        ability.acceleration = setting(row, "acceleration", 64, 0, 64);
+        ability.deceleration = setting(row, "deceleration", 64, 0, 64);
+        ability.distance = setting(row, "distance", 0, 0, 4096);
+        ability.startup = setting(row, "startup", 0, 0, 600);
+        ability.duration = setting(row, "duration", 10, 1, 600);
+        ability.recovery = setting(row, "recovery", 0, 0, 600);
+        ability.attack_start = setting(row, "attackStart", 0, 0, 1799);
+        ability.attack_ticks = setting(row, "attackTicks", 1800, 1, 1800);
+        ability.cooldown = setting(row, "cooldown", 0, 0, 1800);
+        ability.uses = setting(row, "uses", 0, 0, 600);
+        ability.gravity = setting(row, "gravity", 100, 0, 400);
+        ability.invulnerable_start = setting(row, "invulnerableStart", 0, 0, 1800);
+        ability.invulnerable_ticks = setting(row, "invulnerableTicks", 0, 0, 1800);
+        ability.clip = read_choice<std::uint8_t>(row, "clip", motion_names);
+        ability.animation = string_field(row.value("animation", Json("")), 32, false);
+        ability.required_state = string_field(row.value("state", Json("")), 32, false);
+        ability.resource = read_gate(row);
+        ability.lua_condition = string_field(row.value("luaCondition", Json("")), max_script_name, false);
+        gameplay.abilities.push_back(std::move(ability));
+    }
+    ids.clear();
+    for (const auto& row : transitions) {
+        auto& rule = gameplay.transitions.emplace_back();
+        rule.id = checked_id(row, ids);
+        rule.from = string_field(row.value("from", Json("")), 32, false);
+        rule.to = string_field(row.at("to"), 32, true);
+        rule.action = string_field(row.value("action", Json("")), 32, false);
+        rule.context = read_choice<AttackContext>(row, "context", attack_context_names);
+        rule.maximum_health = setting(row, "maximumHealth", 10000, 0, 10000);
+        rule.minimum_age = setting(row, "minimumAge", 0, 0, 60000);
+        rule.priority = setting(row, "priority", 0, -1000, 1000);
+        rule.resource = read_gate(row);
+        rule.lua_condition = string_field(row.value("luaCondition", Json("")), max_script_name, false);
+        if (gameplay_index(gameplay.states, rule.to) == no_attack ||
+            (!rule.from.empty() && gameplay_index(gameplay.states, rule.from) == no_attack))
+            throw std::runtime_error("A transition references a missing character state.");
+    }
+    return gameplay;
+}
+
+template<class Collection, class Update>
+Json update_gameplay_rows(Json old, const Collection& items, Update update) {
+    const auto index = index_objects(old);
+    auto rows = Json::array();
+    for (const auto& item : items) {
+        auto row = previous_object(index, item.id);
+        row["id"] = item.id;
+        row.update(update(item));
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+Json update_gameplay(const GameplayDefinition& value, Json data) {
+    data.update(Json{{"walk", value.walk}, {"jump", value.jump}, {"crouch", value.crouch},
+        {"initialState", value.initial_state}, {"introCue", value.intro_cue}, {"outroCue", value.outro_cue}});
+    data["resources"] = update_gameplay_rows(data.value("resources", Json::array()), value.resources, [](const auto& item) {
+        return Json{{"name", item.name}, {"maximum", item.maximum}, {"initial", item.initial}, {"onHit", item.on_hit},
+            {"gauge", item.gauge}};
+    });
+    data["states"] = update_gameplay_rows(data.value("states", Json::array()), value.states, [](const auto& item) {
+        return Json{{"name", item.name}, {"moveset", item.moveset}};
+    });
+    data["movesets"] = update_gameplay_rows(data.value("movesets", Json::array()), value.movesets, [](const auto& item) {
+        return Json{{"name", item.name}};
+    });
+    data["abilities"] = update_gameplay_rows(data.value("abilities", Json::array()), value.abilities, [](const auto& item) {
+        return Json{{"name", item.name}, {"kind", ability_kind_names.at(static_cast<std::size_t>(item.kind))},
+            {"context", attack_context_names.at(static_cast<std::size_t>(item.context))}, {"enabled", item.enabled},
+            {"allowAttacks", item.allow_attacks}, {"preserveMomentum", item.preserve_momentum},
+            {"speed", item.speed}, {"vertical", item.vertical}, {"acceleration", item.acceleration},
+            {"deceleration", item.deceleration}, {"distance", item.distance}, {"startup", item.startup},
+            {"duration", item.duration}, {"recovery", item.recovery}, {"cooldown", item.cooldown},
+            {"attackStart", item.attack_start}, {"attackTicks", item.attack_ticks},
+            {"uses", item.uses}, {"gravity", item.gravity}, {"invulnerableStart", item.invulnerable_start},
+            {"invulnerableTicks", item.invulnerable_ticks}, {"clip", motion_names.at(item.clip)}, {"animation", item.animation},
+            {"state", item.required_state}, {"resource", item.resource.id}, {"cost", item.resource.cost},
+            {"luaCondition", item.lua_condition}};
+    });
+    data["transitions"] = update_gameplay_rows(data.value("transitions", Json::array()), value.transitions, [](const auto& item) {
+        return Json{{"from", item.from}, {"to", item.to}, {"action", item.action},
+            {"context", attack_context_names.at(static_cast<std::size_t>(item.context))},
+            {"maximumHealth", item.maximum_health}, {"minimumAge", item.minimum_age},
+            {"priority", item.priority}, {"resource", item.resource.id}, {"cost", item.resource.cost},
+            {"luaCondition", item.lua_condition}};
+    });
+    return data;
+}
+
 ScriptDefinition read_script(const Json& data) {
     integer(data.at("apiVersion"), script_api_version, script_api_version);
     auto source = data.at("source").get<std::string>();
@@ -163,13 +308,13 @@ ScriptDefinition read_script(const Json& data) {
     return {data.value("enabled", false), data.value("attacks", false), data.value("cinematics", false), std::move(source)};
 }
 
-void read_commands(Character& character, const Json& combat) {
+void read_commands(Character& character, const Json& combat, int schema) {
     character.button_fallback = combat.value("buttonFallback", true);
     const auto scaling = combat.value("comboScaling", Json::object());
     character.combo_decay = setting(scaling, "decay", 0, 0, 100);
     character.combo_minimum = setting(scaling, "minimum", 20, 1, 100);
     const auto rows = combat.value("commands", Json::array());
-    check_array(rows, max_commands);
+    check_array(rows, schema >= 7 ? max_project_commands : max_commands);
     std::set<std::string> ids;
     for (const auto& row : rows) {
         Command command;
@@ -190,11 +335,35 @@ void read_commands(Character& character, const Json& combat) {
         for (const auto& step : motion) {
             command.motion.push_back(static_cast<std::uint8_t>(integer(step, 1, 9)));
         }
+        if (schema >= 7 && row.contains("input")) {
+            const auto& input = row.at("input");
+            command.permissive = input.value("permissive", false);
+            command.destination = string_field(input.value("attack", Json("")), 32, false);
+            command.ability = string_field(input.value("ability", Json("")), 32, false);
+            command.context = read_choice<AttackContext>(input, "context", attack_context_names);
+            command.required_state = string_field(input.value("state", Json("")), max_script_name, false);
+            command.required_ability = string_field(input.value("requiredAbility", Json("")), 32, false);
+            command.buffer_ticks = setting(input, "bufferTicks", 6, 1, 120);
+            command.chord_ticks = setting(input, "chordTicks", 0, 0, InputState::history_size - 2);
+            command.sequence_ticks = setting(input, "sequenceTicks", 10, 1, InputState::history_size - 2);
+            command.lua_condition = string_field(input.value("luaCondition", Json("")), max_script_name, false);
+            const auto actions = input.value("actions", Json::array());
+            check_array(actions, action_capacity);
+            std::set<std::string> seen;
+            for (const auto& action : actions) {
+                auto id = string_field(action, 32, true);
+                if (!seen.insert(id).second) throw std::runtime_error("A command chord repeats an input action.");
+                command.actions.push_back(std::move(id));
+            }
+            const auto sequence = input.value("sequence", Json::array());
+            check_array(sequence, max_motion_steps);
+            for (const auto& action : sequence) command.sequence.push_back(string_field(action, 32, true));
+        }
         character.commands.push_back(std::move(command));
     }
 }
 
-void read_routes(Attack& attack, const Json& value) {
+void read_routes(Attack& attack, const Json& value, int schema) {
     const auto rows = value.value("cancelRoutes", Json::array());
     check_array(rows, max_cancel_routes);
     std::set<std::string> ids;
@@ -203,6 +372,11 @@ void read_routes(Attack& attack, const Json& value) {
             read_choice<std::uint8_t>(row, "target", action_names),
             setting(row, "first", 0, 0, 1799), setting(row, "ticks", 8, 1, 1800),
             read_choice<CancelCondition>(row, "condition", cancel_condition_names)});
+        if (schema >= 7) {
+            attack.cancels.back().destination = string_field(row.value("attack", Json("")), 32, false);
+            attack.cancels.back().ability = string_field(row.value("ability", Json("")), 32, false);
+            attack.cancels.back().lua_condition = string_field(row.value("luaCondition", Json("")), max_script_name, false);
+        }
     }
 }
 
@@ -215,6 +389,17 @@ Json update_commands(const std::vector<Command>& commands, const Json& old_rows)
             {"target", action_names.at(command.target)}, {"priority", command.priority}, {"motion", command.motion},
             {"motionTicks", command.motion_ticks}, {"endGrace", command.end_grace},
             {"chargeDirection", command.charge_direction}, {"chargeTicks", command.charge_ticks}});
+        if (command.extended() || command.permissive || row.contains("input")) {
+            auto input = row.value("input", Json::object());
+            input.update(Json{{"actions", command.actions}, {"attack", command.destination}, {"ability", command.ability},
+                {"context", attack_context_names.at(static_cast<std::size_t>(command.context))},
+                {"state", command.required_state}, {"requiredAbility", command.required_ability},
+                {"bufferTicks", command.buffer_ticks},
+                {"chordTicks", command.chord_ticks}, {"permissive", command.permissive},
+                {"sequence", command.sequence}, {"sequenceTicks", command.sequence_ticks},
+                {"luaCondition", command.lua_condition}});
+            row["input"] = std::move(input);
+        }
         rows.push_back(std::move(row));
     }
     return rows;
@@ -227,6 +412,9 @@ Json update_routes(const std::vector<CancelRoute>& routes, const Json& old_rows)
         auto row = previous_object(index, route.id);
         row.update(Json{{"id", route.id}, {"target", action_names.at(route.target)}, {"first", route.first},
             {"ticks", route.ticks}, {"condition", cancel_condition_names.at(static_cast<std::size_t>(route.condition))}});
+        if (!route.destination.empty() || row.contains("attack")) row["attack"] = route.destination;
+        if (!route.ability.empty() || row.contains("ability")) row["ability"] = route.ability;
+        if (!route.lua_condition.empty() || row.contains("luaCondition")) row["luaCondition"] = route.lua_condition;
         rows.push_back(std::move(row));
     }
     return rows;
@@ -299,6 +487,21 @@ Attack read_attack(const Json& value, bool expanded) {
     return attack;
 }
 
+void read_attack_gameplay(Attack& attack, const Json& value) {
+    const auto rules = value.value("gameplay", Json::object());
+    attack.moveset = string_field(rules.value("moveset", Json("")), 32, false);
+    attack.animation = string_field(rules.value("animation", Json("")), 32, false);
+    attack.resource = read_gate(rules);
+    attack.airborne_script = rules.value("airborneScript", false);
+    attack.minimum_combo = setting(rules, "minimumCombo", 0, 0, 65535);
+    attack.maximum_combo = setting(rules, "maximumCombo", 0, 0, 65535);
+    attack.required_state = string_field(rules.value("state", Json("")), 32, false);
+    if (rules.contains("context")) attack.required_context = read_choice<AttackContext>(rules, "context", attack_context_names);
+    if (attack.maximum_combo && attack.maximum_combo < attack.minimum_combo)
+        throw std::runtime_error("Maximum combo hits is below the minimum.");
+    attack.lua_condition = string_field(rules.value("luaCondition", Json("")), max_script_name, false);
+}
+
 void read_combat(Character& character, const Json& combat, int schema) {
     character.max_health = integer(combat.at("maxHealth"), 1, 10000);
     if (schema >= 4) {
@@ -323,13 +526,61 @@ void read_combat(Character& character, const Json& combat, int schema) {
         character.attack_priority[i] = slot;
         const auto& attack = combat.at("attacks").at(std::string(action_names[i]));
         character.attacks[i] = read_attack(attack, schema >= 4);
+        if (schema >= 7) read_attack_gameplay(character.attacks[i], attack);
         if (schema >= 5) {
-            read_routes(character.attacks[i], attack);
+            read_routes(character.attacks[i], attack, schema);
         }
     }
     if (schema >= 5) {
-        read_commands(character, combat);
+        if (schema >= 7) {
+            const auto extra = combat.value("extraAttacks", Json::array());
+            if (!extra.is_array()) throw std::runtime_error("Extra attacks must be a list.");
+            std::set<std::string> ids;
+            for (const auto& row : extra) {
+                auto attack = read_attack(row, true);
+                attack.id = checked_id(row, ids);
+                read_attack_gameplay(attack, row);
+                read_routes(attack, row, schema);
+                character.attacks.push_back(std::move(attack));
+            }
+        }
+        read_commands(character, combat, schema);
+        for (const auto& command : character.commands) {
+            if (!command.destination.empty() && attack_index(character, command.destination) == no_attack)
+                throw std::runtime_error("A command references a missing attack.");
+        }
+        for (const auto& attack : character.attacks) {
+            for (const auto& route : attack.cancels) {
+                if (!route.destination.empty() && attack_index(character, route.destination) == no_attack)
+                    throw std::runtime_error("A cancel route references a missing attack.");
+            }
+        }
     }
+}
+
+Json update_attack(const Attack& attack, Json value) {
+    value.update(Json{{"enabled", attack.enabled}, {"name", attack.name},
+        {"clip", motion_names.at(static_cast<std::size_t>(attack.clip))}, {"startup", attack.startup},
+        {"active", attack.active}, {"recovery", attack.recovery}, {"damage", attack.damage},
+        {"hitstun", attack.hitstun}, {"blockstun", attack.blockstun}, {"hitstop", attack.hitstop},
+        {"knockback", attack.knockback}, {"frameHitboxes", attack.frame_hitboxes}, {"hitbox", rect_json(attack.hitbox)}});
+    if (attack.advanced != AdvancedAttack{} || value.contains("advanced"))
+        value["advanced"] = update_advanced(attack.advanced, value.value("advanced", Json::object()));
+    if (!attack.cancels.empty() || value.contains("cancelRoutes"))
+        value["cancelRoutes"] = update_routes(attack.cancels, value.value("cancelRoutes", Json::array()));
+    if (!attack.moveset.empty() || !attack.animation.empty() || attack.resource != ResourceGate{} || attack.airborne_script ||
+        attack.minimum_combo || attack.maximum_combo || !attack.required_state.empty() ||
+        attack.required_context != AttackContext::Any ||
+        !attack.lua_condition.empty() || value.contains("gameplay")) {
+        auto rules = value.value("gameplay", Json::object());
+        rules.update(Json{{"moveset", attack.moveset}, {"animation", attack.animation},
+            {"resource", attack.resource.id}, {"cost", attack.resource.cost},
+            {"airborneScript", attack.airborne_script}, {"luaCondition", attack.lua_condition},
+            {"minimumCombo", attack.minimum_combo}, {"maximumCombo", attack.maximum_combo},
+            {"state", attack.required_state}, {"context", attack_context_names.at(static_cast<std::size_t>(attack.required_context))}});
+        value["gameplay"] = std::move(rules);
+    }
+    return value;
 }
 
 Json update_combat(const Character& character, Json data) {
@@ -359,20 +610,18 @@ Json update_combat(const Character& character, Json data) {
     for (std::size_t i = 0; i < action_names.size(); ++i) {
         priority.push_back(action_names.at(character.attack_priority[i]));
         const auto key = std::string(action_names[i]);
-        const auto& a = character.attacks[i];
-        auto value = attacks.value(key, Json::object());
-        value.update(Json{{"enabled", a.enabled}, {"name", a.name},
-            {"clip", motion_names.at(static_cast<std::size_t>(a.clip))},
-            {"startup", a.startup}, {"active", a.active}, {"recovery", a.recovery}, {"damage", a.damage},
-            {"hitstun", a.hitstun}, {"blockstun", a.blockstun}, {"hitstop", a.hitstop},
-            {"knockback", a.knockback}, {"frameHitboxes", a.frame_hitboxes}, {"hitbox", rect_json(a.hitbox)}});
-        if (a.advanced != AdvancedAttack{} || value.contains("advanced")) {
-            value["advanced"] = update_advanced(a.advanced, value.value("advanced", Json::object()));
+        attacks[key] = update_attack(character.attacks.at(i), attacks.value(key, Json::object()));
+    }
+    if (character.attacks.size() > action_names.size() || data.contains("extraAttacks")) {
+        const auto old = data.value("extraAttacks", Json::array());
+        const auto previous = index_objects(old);
+        auto extra = Json::array();
+        for (const auto& attack : std::span(character.attacks).subspan(action_names.size())) {
+            auto row = update_attack(attack, previous_object(previous, attack.id));
+            row["id"] = attack.id;
+            extra.push_back(std::move(row));
         }
-        if (!a.cancels.empty() || value.contains("cancelRoutes")) {
-            value["cancelRoutes"] = update_routes(a.cancels, value.value("cancelRoutes", Json::array()));
-        }
-        attacks[key] = std::move(value);
+        data["extraAttacks"] = std::move(extra);
     }
     data["priority"] = std::move(priority);
     return data;
@@ -419,6 +668,49 @@ std::vector<Character> read_characters(const Json& definitions, int schema) {
         }
         if (schema >= 6 && data.contains("script")) {
             character.script = read_script(data.at("script"));
+            if (schema >= 7) character.script.gameplay = data.at("script").value("gameplay", false);
+        }
+        if (schema >= 7) {
+            const auto custom = data.value("customAnimations", Json::array());
+            check_array(custom, 256);
+            std::set<std::string> animation_ids;
+            for (const auto& clip : custom)
+                character.custom_animations.push_back({checked_id(clip, animation_ids),
+                    string_field(clip.at("name"), 100, true), read_animation(clip, true)});
+            character.gameplay = read_gameplay(data.value("gameplay", Json::object()));
+            const auto validate_gate = [&](const ResourceGate& gate) {
+                if (gate.id.empty()) {
+                    if (gate.cost != 0) throw std::runtime_error("Choose a resource for the cost.");
+                    return;
+                }
+                const auto index = gameplay_index(character.gameplay.resources, gate.id);
+                if (index == no_attack || gate.cost > character.gameplay.resources[index].maximum)
+                    throw std::runtime_error("Invalid resource or activation cost.");
+            };
+            const auto validate_ability = [&](const std::string& id) {
+                if (!id.empty() && gameplay_index(character.gameplay.abilities, id) == no_attack)
+                    throw std::runtime_error("A command or cancel references a missing movement ability.");
+            };
+            for (const auto& command : character.commands) {
+                validate_ability(command.ability);
+                validate_ability(command.required_ability);
+            }
+            const auto validate_animation = [&](const std::string& id) {
+                if (!id.empty() && gameplay_index(character.custom_animations, id) == no_attack)
+                    throw std::runtime_error("A move references a missing custom animation.");
+            };
+            for (const auto& ability : character.gameplay.abilities) {
+                validate_gate(ability.resource);
+                validate_animation(ability.animation);
+            }
+            for (const auto& transition : character.gameplay.transitions) validate_gate(transition.resource);
+            for (const auto& attack : character.attacks) {
+                validate_gate(attack.resource);
+                validate_animation(attack.animation);
+                if (!attack.moveset.empty() && gameplay_index(character.gameplay.movesets, attack.moveset) == no_attack)
+                    throw std::runtime_error("An attack references a missing moveset.");
+                for (const auto& route : attack.cancels) validate_ability(route.ability);
+            }
         }
         characters.push_back(std::move(character));
     }
@@ -448,11 +740,26 @@ Json write_characters(const std::vector<Character>& characters, const Json& prev
             animations[key] = update_animation(character.animations[i], animations.value(key, Json::object()));
         }
         updated["combat"] = update_combat(character, updated.value("combat", Json::object()));
+        if (!character.custom_animations.empty() || updated.contains("customAnimations")) {
+            const auto previous = updated.value("customAnimations", Json::array());
+            const auto index = index_objects(previous);
+            auto clips = Json::array();
+            for (const auto& clip : character.custom_animations) {
+                auto row = update_animation(clip.clip, previous_object(index, clip.id));
+                row["id"] = clip.id;
+                row["name"] = clip.name;
+                clips.push_back(std::move(row));
+            }
+            updated["customAnimations"] = std::move(clips);
+        }
+        if (character.gameplay != GameplayDefinition{} || updated.contains("gameplay"))
+            updated["gameplay"] = update_gameplay(character.gameplay, updated.value("gameplay", Json::object()));
         if (character.script != ScriptDefinition{} || updated.contains("script")) {
             const auto& script = character.script;
             auto settings = updated.value("script", Json::object());
             settings.update(Json{{"apiVersion", script_api_version}, {"enabled", script.enabled},
                 {"attacks", script.attacks}, {"cinematics", script.cinematics}, {"source", script.source}});
+            if (script.gameplay || settings.contains("gameplay")) settings["gameplay"] = script.gameplay;
             updated["script"] = std::move(settings);
         }
         const auto& appearance = character.sprite_appearance;

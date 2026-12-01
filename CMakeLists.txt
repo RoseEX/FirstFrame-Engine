@@ -92,7 +92,7 @@ if(BUILD_TESTING)
     firstframe_dependency(Catch2 catchorg/Catch2 6ee0826dcae55ed1e06b2c5701981221e979e1e6)
     FetchContent_MakeAvailable(Catch2)
     add_executable(firstframe_tests tests/project_tests.cpp tests/simulation_tests.cpp tests/commands_tests.cpp
-        tests/combat_tests.cpp tests/advanced_combat_tests.cpp tests/script_tests.cpp)
+        tests/combat_tests.cpp tests/advanced_combat_tests.cpp tests/script_tests.cpp tests/custom_gameplay_tests.cpp)
     if(FIRSTFRAME_ENABLE_LUA)
         target_compile_definitions(firstframe_tests PRIVATE FIRSTFRAME_TEST_LUA=1)
     endif()

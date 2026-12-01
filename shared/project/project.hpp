@@ -11,10 +11,11 @@ struct Project {
     std::string name;
     std::vector<Character> characters;
     std::vector<Stage> stages;
+    InputLayout actions;
     bool operator==(const Project&) const = default;
 };
 
-inline constexpr int project_schema_version = 6;
+inline constexpr int project_schema_version = 7;
 
 std::string new_object_id();
 std::filesystem::path path_from_utf8(const std::string& value);
@@ -25,6 +26,7 @@ Project create_project(const std::filesystem::path& manifest, const std::string&
 void create_project(const std::filesystem::path& manifest, const Project& project);
 Project load_project(const std::filesystem::path& manifest);
 void save_project(const std::filesystem::path& manifest, const Project& project);
+void validate_project_draft(const std::filesystem::path& manifest, const Project& project);
 void save_recovery(const std::filesystem::path& manifest, const Project& saved, const Project& draft);
 std::optional<Project> load_recovery(const std::filesystem::path& manifest);
 void clear_recovery(const std::filesystem::path& manifest);

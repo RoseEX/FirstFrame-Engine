@@ -11,7 +11,6 @@ namespace firstframe {
 
 using PlayerInputs = std::array<InputFrame, 2>;
 enum class RoundResult : std::uint8_t { Fighting, Player1, Player2, Draw };
-inline constexpr std::uint8_t no_attack = 255;
 inline constexpr std::size_t max_projectiles = 8;
 inline constexpr std::size_t max_cinematic_cues = 16;
 
@@ -24,7 +23,7 @@ struct FighterState {
     InputState input;
     CommandInput commands;
     int health = 1000, stun = 0;
-    std::uint8_t attack_slot = no_attack;
+    MoveIndex attack_slot = no_attack;
     bool attack_connected = false;
     Fixed knockback;
     int meter = 0, armor = 0, down = 0, wake = 0;
@@ -34,6 +33,7 @@ struct FighterState {
     int combo_hits = 0, combo_damage = 0, combo_scale = 100;
     ScriptState script;
     std::optional<ScriptAttack> scripted_attack;
+    GameplayState gameplay;
     void clear_attack() {
         attack_slot = no_attack;
         attack_connected = attack_fresh = false;
@@ -47,7 +47,8 @@ struct FighterState {
 struct ProjectileState {
     std::uint64_t id = 0;
     Fixed x, y;
-    std::uint8_t owner = 0, attack_slot = 0;
+    std::uint8_t owner = 0;
+    MoveIndex attack_slot = 0;
     int remaining = 0;
     bool face_right = false;
     std::uint64_t attack_generation = 0;
@@ -58,7 +59,8 @@ struct ProjectileState {
 struct ScheduledCue {
     std::uint64_t id = 0;
     std::uint64_t due = 0;
-    std::uint8_t owner = 0, attack_slot = 0;
+    std::uint8_t owner = 0;
+    MoveIndex attack_slot = 0;
     ScriptName script_name{};
     bool operator==(const ScheduledCue&) const = default;
 };
@@ -96,9 +98,14 @@ struct MatchEvent {
 };
 
 struct TickEvents {
-    std::array<MatchEvent, max_cinematic_cues + 18> items{};
+    std::array<MatchEvent, max_cinematic_cues + 20> items{};
     std::size_t count = 0;
     std::span<const MatchEvent> entries() const { return {items.data(), count}; }
+};
+
+struct CommandFeedback {
+    std::size_t command;
+    std::string_view status;
 };
 
 class Match {
@@ -107,10 +114,12 @@ public:
     static constexpr int stage_right = 480;
 
     explicit Match(std::array<Character, 2> characters, InputRules rules = {}, std::uint32_t seed = 1,
-        Stage stage = {});
+        Stage stage = {}, InputLayout layout = {});
     const MatchState& state() const { return state_; }
     const Character& character(std::size_t player) const { return characters_.at(player); }
     const Stage& stage() const { return stage_; }
+    const InputLayout& layout() const { return layout_; }
+    std::span<const CommandFeedback> command_feedback(std::size_t player) const { return feedback_.at(player); }
     const AnimationFrame* frame(std::size_t player) const;
     const Attack* active_attack(std::size_t player) const;
     std::vector<WorldRect> collision_boxes(std::size_t player, BoxKind kind) const;
@@ -124,14 +133,17 @@ public:
     std::uint64_t checksum() const;
 
 private:
-    void schedule_cue(std::size_t player, std::uint8_t slot, CueTrigger trigger);
-    void queue_cue(std::size_t player, std::uint8_t slot, int delay, ScriptName name = {});
+    void schedule_cue(std::size_t player, MoveIndex slot, CueTrigger trigger);
+    void queue_cue(std::size_t player, MoveIndex slot, int delay, ScriptName name = {});
     void emit_cues(TickEvents& events);
     void resolve_contacts(TickEvents& events);
     ScriptResult run_character_script(std::size_t player, ScriptEvent event, TickEvents& events, std::string_view cue = {});
     std::array<Character, 2> characters_;
     InputRules rules_;
     Stage stage_;
+    InputLayout layout_;
+    std::array<std::vector<CommandFeedback>, 2> feedback_;
+    bool extended_ = false;
     MatchState state_;
 };
 }

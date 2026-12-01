@@ -48,3 +48,26 @@ To start with a complete original game, enter an unused manifest path under **Pr
 3. Restart **Local Match**. The starter script increases `focus` and enters `focused` when you press the logical S action. The script readout shows state, age, resources, and any fault. The default Player 1 S key is J.
 
 See the [Lua gameplay API](scripting.md) for all hooks and functions.
+
+## Customize a game's combat layout
+
+1. Open **Actions** and choose a three-, four-, or six-button template, or start with **Custom layout**. Rename actions and enter defaults for each player's keyboard and the gamepad. Examples include `K`, `Keypad 6`, and `rightshoulder`. The built-in layout is Light, Medium, Heavy, and Special. Action IDs stay stable when names and physical defaults change.
+2. In **Attacks**, create or duplicate a move. Set its frame data, guard and contact behavior, animation, resources, combo hit requirements, and eligibility. Use **Animation → New custom animation** to create an independent clip. Drag frame thumbnails to reorder them, or use **Slice sprite sheet** to append frames from an evenly divided grid. Set collision boxes on the resulting frames.
+3. Use **Assignments** to choose an attack for each action and numpad direction in a selected context. A cell can create, edit, replace, or remove its assignment. Use **Commands** for charges, directional sequences, timed button combinations, ordered action presses, and movement ability destinations. Add another row with the same input and a different context to give an action multiple meanings. Lower priority numbers win. The **Allow direct L / M / H / S attacks** option controls the built-in fallback. Empty matrix cells are valid.
+4. Open **Gameplay** to author movement abilities, resources, states, and alternate movesets. Set the ability's timing, eligibility, costs, and animation, then select it as a command destination. Set up cancel routes in **Attacks** for attack-to-movement or attack-to-attack transitions. To allow a movement-to-attack cancel, enable attacks on the ability and set its attack window. Use **Required ability** in a command to target a specific dash, run, or other movement.
+5. To transform a character, create a moveset, assign it to a state, and create a transition into that state. Restrict attacks to that moveset where needed. A transition selects the new moveset for future actions. Existing projectiles retain the move that launched them. Enable a resource's gauge to show it during play.
+6. Use **Validate** to check the draft's project data, sprite paths, and enabled Lua source. Save, then restart **Local Match**. Open **Command decisions** to see buffered commands, eligibility, priorities, and active cancel windows. Use **Pause** and **Step tick** to inspect a decision before it scrolls past.
+
+**Controls** in Studio changes the current player's physical mapping. In Runtime, press **F2** and use the arrow keys to select the player and action. Press **Enter**, then press the physical key or gamepad button. The player mapping lasts for the session and leaves the saved project defaults intact.
+
+### Use Lua with custom gameplay
+
+Enable the script and **Allow custom gameplay conditions and effects** in **Scripts**. Enter a matching name in an attack, command, cancel route, ability, or transition's **Lua condition** field. Return `true` for that name when `ff.event` is `"condition"`. Conditions can read state and resources. They cannot change gameplay state or draw random numbers. The engine allows up to 16 condition evaluations per fighter per tick.
+
+```lua
+if ff.event == "condition" and ff.condition == "can_burst" then
+    return ff.health <= 300
+end
+```
+
+Use the stable IDs displayed by the authoring tools. `ff.held(id)` and `ff.pressed(id)` read custom actions. `ff.attack(id, damage, hitstun, knockback)` requests a move by ID and requires the attack capability. `ff.move(id)` requests an authored movement ability on the tick event. `ff.character_state` and `ff.ability` expose the current IDs. `ff.change_state(id)` changes an authored state, while `ff.resource(id)` and `ff.set_resource(id, value)` access authored resources. For a movement activation callback, handle `ff.event == "movement"` and read `ff.ability`.
