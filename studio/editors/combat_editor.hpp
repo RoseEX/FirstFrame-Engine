@@ -10,6 +10,7 @@ public:
     explicit CombatEditor(SDL_Renderer* renderer) : view_(renderer) {}
     void reset();
     void attacks(Character& character);
+    void commands(Character& character);
     void stages(Project& project, const std::filesystem::path& manifest);
     bool playtest(const Project& project, const std::filesystem::path& manifest, unsigned ticks,
         bool window_focused, LocalInput& input, InputRules rules);
@@ -18,9 +19,9 @@ private:
     void show(const Match& match, const std::filesystem::path& manifest, bool map = false);
     MatchView view_;
     std::optional<Match> match_;
-    std::size_t attack_ = 0, stage_edit_ = 0, stage_play_ = 0;
+    std::size_t attack_ = 0, command_ = 0, stage_edit_ = 0, stage_play_ = 0;
     std::array<std::size_t, 2> players_{0, 1};
-    std::string background_source_, diagnostic_, event_;
-    bool pause_ = false, boxes_ = true;
+    std::string background_source_, diagnostic_, event_, command_event_, cancel_event_;
+    bool pause_ = false, boxes_ = true, command_debug_ = true;
 };
 }

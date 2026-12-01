@@ -25,7 +25,7 @@ add_library(firstframe_core STATIC engine/core/version.cpp)
 target_include_directories(firstframe_core PUBLIC engine)
 target_compile_definitions(firstframe_core PRIVATE FIRSTFRAME_VERSION="${FIRSTFRAME_VERSION}")
 
-add_library(firstframe_simulation STATIC engine/simulation/character.cpp engine/simulation/input.cpp
+add_library(firstframe_simulation STATIC engine/simulation/character.cpp engine/simulation/input.cpp engine/simulation/commands.cpp
     engine/simulation/match.cpp engine/simulation/combat.cpp engine/simulation/snapshot.cpp)
 target_link_libraries(firstframe_simulation PUBLIC firstframe_core)
 
@@ -83,7 +83,7 @@ endif()
 if(BUILD_TESTING)
     firstframe_dependency(Catch2 catchorg/Catch2 6ee0826dcae55ed1e06b2c5701981221e979e1e6)
     FetchContent_MakeAvailable(Catch2)
-    add_executable(firstframe_tests tests/project_tests.cpp tests/simulation_tests.cpp
+    add_executable(firstframe_tests tests/project_tests.cpp tests/simulation_tests.cpp tests/commands_tests.cpp
         tests/combat_tests.cpp tests/advanced_combat_tests.cpp)
     target_link_libraries(firstframe_tests PRIVATE firstframe_project firstframe_core Catch2::Catch2WithMain)
     target_compile_definitions(firstframe_tests PRIVATE FIRSTFRAME_EXPECTED_VERSION="${FIRSTFRAME_VERSION}"

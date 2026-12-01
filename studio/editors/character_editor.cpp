@@ -151,6 +151,10 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
             combat_.attacks(project.characters[selected_]);
             ImGui::EndTabItem();
         }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Commands")) {
+            combat_.commands(project.characters[selected_]);
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Stages")) {
             combat_.stages(project, manifest);
             ImGui::EndTabItem();

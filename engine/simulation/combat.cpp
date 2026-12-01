@@ -99,7 +99,7 @@ void Match::resolve_contacts(TickEvents& events) {
         const auto empty = std::ranges::find(projectiles, std::uint64_t{0}, &ProjectileState::id);
         if (empty != projectiles.end() && state_.next_projectile_id != std::numeric_limits<std::uint64_t>::max()) {
             *empty = {state_.next_projectile_id++, actor.x, actor.y, static_cast<std::uint8_t>(i),
-                actor.attack_slot, attack->advanced.projectile_lifetime, actor.face_right};
+                actor.attack_slot, attack->advanced.projectile_lifetime, actor.face_right, actor.attack_generation};
             events.items[events.count++] = {state_.tick, actor.id, EventKind::ProjectileSpawned, actor.motion,
                 0, {}, 0, 0, empty->id};
         }
@@ -188,8 +188,15 @@ void Match::resolve_contacts(TickEvents& events) {
 
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         if (const auto& hit = contacts[i]) {
+            auto& attacker = fighters[i];
+            const bool current = attacker.attack_slot == hit->slot && !attacker.attack_fresh &&
+                (hit->projectile == max_projectiles ||
+                    projectiles[hit->projectile].attack_generation == attacker.attack_generation);
+            if (current && !hit->armored) {
+                attacker.confirm = hit->blocked ? Confirm::Block : Confirm::Hit;
+            }
             if (hit->projectile == max_projectiles) {
-                fighters[i].attack_connected = true;
+                attacker.attack_connected = true;
             } else {
                 projectiles[hit->projectile] = {};
             }
@@ -204,12 +211,22 @@ void Match::resolve_contacts(TickEvents& events) {
         auto& defender = fighters[1 - i];
         const auto& attack = characters_[i].attacks[hit->slot];
         const auto& move = attack.advanced;
-        const auto damage = hit->blocked ? 0 : std::min(defender.health,
-            attack.damage + (hit->counter ? move.counter_damage : 0));
+        const auto& character = characters_[i];
+        const int base_damage = attack.damage + (hit->counter ? move.counter_damage : 0);
+        const int scale = std::clamp(100 - defender.combo_hits * character.combo_decay,
+            std::clamp(character.combo_minimum, 1, 100), 100);
+        const int scaled_damage = base_damage > 0 ? std::max(1, base_damage * scale / 100) : 0;
+        const int damage = hit->blocked ? 0 : std::min(defender.health,
+            hit->armored ? base_damage : scaled_damage);
         defender.health -= damage;
         attacker.meter = std::min(characters_[i].meter_max, attacker.meter + move.meter_gain);
         state_.hitstop = std::max(state_.hitstop, attack.hitstop);
         const bool absorbed = hit->armored && defender.health > 0;
+        if (!hit->blocked && !absorbed) {
+            defender.combo_hits = std::min(defender.combo_hits + 1, 65535);
+            defender.combo_damage += damage;
+            defender.combo_scale = hit->armored ? 100 : scale;
+        }
         const auto kind = hit->blocked ? EventKind::Blocked : (absorbed ? EventKind::Armored
             : (move.kind == AttackKind::Throw ? EventKind::Throw
                 : (hit->counter ? EventKind::CounterHit : EventKind::Hit)));

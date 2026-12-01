@@ -116,30 +116,100 @@ const Animation& current_clip(const Character& character, const FighterState& ac
         ? actor.motion : character.attacks[actor.attack_slot].clip);
 }
 
-bool start_attack(FighterState& fighter, const Character& character) {
-    for (const int slot : character.attack_priority) {
-        const auto& attack = character.attacks[slot];
-        const auto action = default_action_priority[slot];
-        if (attack.enabled && fighter.input.action_ages[slot] < 6 && fighter.meter >= attack.advanced.meter_cost) {
-            fighter.input.consume(action);
-            fighter.attack_slot = static_cast<std::uint8_t>(slot);
-            fighter.attack_connected = false;
-            fighter.attack_fresh = true;
-            fighter.armor = attack.advanced.armor_hits;
-            fighter.meter -= attack.advanced.meter_cost;
-            fighter.motion_tick = 0;
-            set_motion(fighter, Motion::Attacking);
-            return true;
+constexpr std::uint8_t input_buffer_ticks = 6;
+
+void sample_commands(FighterState& fighter, const Character& character, InputRules rules) {
+    auto& history = fighter.commands;
+    history.record(numpad_direction(fighter.input.held(), fighter.face_right, rules));
+    const auto pressed = fighter.input.pressed();
+    for (std::size_t button = 0; button < history.matches.size(); ++button) {
+        if (pressed.has(default_action_priority[button])) {
+            std::uint32_t matches = 0;
+            for (std::size_t i = 0; i < std::min(character.commands.size(), max_commands); ++i) {
+                const auto& command = character.commands[i];
+                if (command.button == button && history.recognizes(command)) {
+                    matches |= std::uint32_t{1} << i;
+                }
+            }
+            history.matches[button] = matches;
+        } else if (fighter.input.action_ages[button] >= input_buffer_ticks) {
+            history.matches[button] = 0;
         }
     }
-    return false;
 }
 
-bool can_start(const FighterState& fighter, const Character& character, const Stage& stage) {
+bool is_cancel(const FighterState& fighter, const Character& character) {
+    return fighter.attack_slot != no_attack &&
+        fighter.motion_tick < static_cast<unsigned>(character.attacks[fighter.attack_slot].length() - 1);
+}
+
+bool can_start(const FighterState& fighter, const Stage& stage) {
     return fighter.stun == 0 && fighter.down == 0 && fighter.wake == 0 &&
         fighter.y == Fixed::pixels(stage.ground) && fighter.vertical_speed <= zero &&
-        (fighter.attack_slot == no_attack || (!fighter.attack_fresh &&
-            fighter.motion_tick >= static_cast<unsigned>(character.attacks[fighter.attack_slot].length() - 1)));
+        !fighter.attack_fresh && fighter.attack_generation != std::numeric_limits<std::uint64_t>::max();
+}
+
+bool start_attack(FighterState& fighter, const Character& character, TickEvents& events, std::uint64_t tick) {
+    const bool cancel = is_cancel(fighter, character);
+    const auto permitted = [&](std::uint8_t slot) {
+        const auto& attack = character.attacks[slot];
+        if (!attack.enabled || fighter.meter < attack.advanced.meter_cost) {
+            return false;
+        }
+        return !cancel || std::ranges::any_of(character.attacks[fighter.attack_slot].cancels,
+            [&](const CancelRoute& route) { return route.allows(slot, fighter.motion_tick, fighter.confirm); });
+    };
+
+    const Command* chosen = nullptr;
+    for (std::size_t i = 0; i < std::min(character.commands.size(), max_commands); ++i) {
+        const auto& command = character.commands[i];
+        if (command.button < fighter.commands.matches.size() && command.target < character.attacks.size() &&
+            fighter.input.action_ages[command.button] < input_buffer_ticks &&
+            (fighter.commands.matches[command.button] & (std::uint32_t{1} << i)) != 0 &&
+            (!chosen || command.priority < chosen->priority) && permitted(command.target)) {
+            chosen = &command;
+        }
+    }
+    std::uint8_t button = no_attack, slot = no_attack;
+    if (chosen) {
+        button = chosen->button;
+        slot = chosen->target;
+    } else if (character.button_fallback) {
+        for (const auto candidate : character.attack_priority) {
+            if (fighter.input.action_ages[candidate] < input_buffer_ticks &&
+                permitted(static_cast<std::uint8_t>(candidate))) {
+                button = slot = static_cast<std::uint8_t>(candidate);
+                break;
+            }
+        }
+    }
+    if (slot == no_attack) {
+        return false;
+    }
+    const auto& attack = character.attacks[slot];
+    ++fighter.attack_generation;
+    if (cancel) {
+        const auto previous = fighter.attack_slot;
+        events.items[events.count++] = {tick, fighter.id, EventKind::AttackCanceled, Motion::Attacking,
+            static_cast<std::size_t>(fighter.motion_tick),
+            std::string(action_names[previous]) + " -> " + std::string(action_names[slot]),
+            slot, 0, fighter.attack_generation};
+    }
+    if (chosen) {
+        events.items[events.count++] = {tick, fighter.id, EventKind::CommandMatched, Motion::Attacking,
+            0, chosen->name, slot, 0, fighter.attack_generation};
+    }
+    fighter.input.consume(default_action_priority[button]);
+    fighter.commands.matches[button] = 0;
+    fighter.attack_slot = slot;
+    fighter.attack_connected = false;
+    fighter.attack_fresh = true;
+    fighter.confirm = Confirm::None;
+    fighter.armor = attack.advanced.armor_hits;
+    fighter.meter -= attack.advanced.meter_cost;
+    fighter.motion_tick = 0;
+    set_motion(fighter, Motion::Attacking);
+    return true;
 }
 
 void advance_fighter(FighterState& fighter, const Character& character, const Stage& stage,
@@ -289,8 +359,16 @@ TickEvents Match::step(const PlayerInputs& inputs) {
         return events;
     }
     const bool frozen = state_.hitstop > 0 || state_.super_freeze > 0;
+    auto& fighters = state_.fighters;
+    const bool first_is_left = fighters[0].x == fighters[1].x
+        ? fighters[0].face_right : fighters[0].x < fighters[1].x;
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        state_.fighters[i].input.record(inputs[i], !frozen);
+        auto& actor = fighters[i];
+        if (!frozen && actor.attack_slot == no_attack) {
+            actor.face_right = (i == 0) == first_is_left;
+        }
+        actor.input.record(inputs[i], !frozen);
+        sample_commands(actor, characters_[i], rules_);
     }
     if (frozen) {
         if (state_.super_freeze > 0) {
@@ -302,16 +380,10 @@ TickEvents Match::step(const PlayerInputs& inputs) {
         return events;
     }
 
-    auto& fighters = state_.fighters;
-    const bool first_is_left = fighters[0].x == fighters[1].x
-        ? fighters[0].face_right : fighters[0].x < fighters[1].x;
     const std::array previous{fighters[0].motion, fighters[1].motion};
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         auto& actor = fighters[i];
-        if (actor.attack_slot == no_attack) {
-            actor.face_right = (i == 0) == first_is_left;
-        }
-        if (can_start(actor, characters_[i], stage_) && start_attack(actor, characters_[i])) {
+        if (can_start(actor, stage_) && start_attack(actor, characters_[i], events, state_.tick)) {
             const auto& move = characters_[i].attacks[actor.attack_slot].advanced;
             schedule_cue(i, actor.attack_slot, CueTrigger::Activation);
             if (move.super_freeze > 0) {
@@ -334,6 +406,10 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     }
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         auto& actor = fighters[i];
+        if (actor.stun == 0 && actor.down == 0 && actor.wake == 0) {
+            actor.combo_hits = actor.combo_damage = 0;
+            actor.combo_scale = 100;
+        }
         advance_fighter(actor, characters_[i], stage_, rules_, state_.tick == 0);
         bound_actor(actor, frame(i), stage_);
     }

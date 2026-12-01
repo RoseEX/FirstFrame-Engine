@@ -13,7 +13,7 @@ struct Project {
     bool operator==(const Project&) const = default;
 };
 
-inline constexpr int project_schema_version = 4;
+inline constexpr int project_schema_version = 5;
 
 std::string new_object_id();
 std::filesystem::path path_from_utf8(const std::string& value);

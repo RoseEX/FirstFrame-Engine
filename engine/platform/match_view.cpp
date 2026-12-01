@@ -164,6 +164,11 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
                 fill(renderer_, {i == 0 ? meter_x : meter_x + 150 - meter, 66, meter, 6},
                     {255, 215, 106, 255});
             }
+            const auto& opponent = state.fighters[1 - i];
+            if (opponent.combo_hits > 1) {
+                text_at(renderer_, bar_x, 82, std::to_string(opponent.combo_hits) + " hits / " +
+                    std::to_string(opponent.combo_damage) + " damage");
+            }
         }
     }
 

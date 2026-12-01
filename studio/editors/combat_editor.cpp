@@ -4,11 +4,19 @@
 #include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
 namespace firstframe {
 namespace {
+constexpr std::array<std::string_view, 10> directions{"Off", "1 Down-back", "2 Down", "3 Down-forward",
+    "4 Back", "5 Neutral", "6 Forward", "7 Up-back", "8 Up", "9 Up-forward"};
+constexpr std::array<std::string_view, 9> charge_directions{directions[0], directions[1], directions[2],
+    directions[3], directions[4], directions[6], directions[7], directions[8], directions[9]};
+constexpr std::array<std::string_view, 9> motion_directions{directions[1], directions[2], directions[3],
+    directions[4], directions[5], directions[6], directions[7], directions[8], directions[9]};
+
 template<class Item>
 bool select_item(const char* label, const std::vector<Item>& items, std::size_t& selected) {
     selected = std::min(selected, items.size() - 1);
@@ -75,6 +83,29 @@ void advanced_attack(AdvancedAttack& move) {
     }
 }
 
+void cancel_routes(Attack& attack) {
+    if (!ImGui::CollapsingHeader("Cancel routes")) {
+        return;
+    }
+    ImGui::TextWrapped("A route makes its destination available before recovery ends. Frames start at 0.");
+    auto& routes = attack.cancels;
+    if (routes.size() < max_cancel_routes && ImGui::Button("Add cancel route")) {
+        routes.emplace_back();
+        routes.back().id = new_object_id();
+    }
+    for (auto route = routes.begin(); route != routes.end();) {
+        ImGui::PushID(route->id.c_str());
+        ImGui::SeparatorText("Route");
+        choice("Destination", route->target, action_names);
+        choice("Requires", route->condition, cancel_condition_names);
+        integer("First frame", route->first, 0, 1799);
+        integer("Window (ticks)", route->ticks, 1, 1800);
+        const bool remove = ImGui::Button("Remove route");
+        ImGui::PopID();
+        route = remove ? routes.erase(route) : std::next(route);
+    }
+}
+
 std::string event_message(const MatchEvent& event) {
     const auto actor = "P" + std::to_string(event.actor);
     switch (event.kind) {
@@ -87,6 +118,10 @@ std::string event_message(const MatchEvent& event) {
     case EventKind::ProjectileSpawned: return actor + " launched a projectile.";
     case EventKind::SuperStarted: return actor + " triggered a super freeze.";
     case EventKind::CinematicCue: return actor + " fired cinematic cue " + event.marker + ".";
+    case EventKind::CommandMatched: return actor + " matched " + event.marker + " to " +
+        std::string(action_names[event.value]) + ".";
+    case EventKind::AttackCanceled: return actor + " canceled " + event.marker +
+        " at frame " + std::to_string(event.frame) + ".";
     default: return {};
     }
 }
@@ -95,11 +130,13 @@ std::string event_message(const MatchEvent& event) {
 void CombatEditor::reset() {
     view_.clear_assets();
     match_.reset();
-    attack_ = stage_edit_ = stage_play_ = 0;
+    attack_ = command_ = stage_edit_ = stage_play_ = 0;
     players_ = {0, 1};
     background_source_.clear();
     diagnostic_.clear();
     event_.clear();
+    command_event_.clear();
+    cancel_event_.clear();
     pause_ = false;
 }
 
@@ -192,6 +229,89 @@ void CombatEditor::attacks(Character& character) {
         }
     }
     advanced_attack(attack.advanced);
+    cancel_routes(attack);
+}
+
+void CombatEditor::commands(Character& character) {
+    ImGui::TextUnformatted(character.name.c_str());
+    ImGui::Checkbox("Allow direct L / M / H / S attacks", &character.button_fallback);
+    integer("Damage drop per combo hit (%)", character.combo_decay, 0, 100);
+    integer("Minimum combo damage (%)", character.combo_minimum, 1, 100);
+    ImGui::SeparatorText("Commands");
+    auto& commands = character.commands;
+    if (commands.size() < max_commands && ImGui::Button("Add command")) {
+        commands.emplace_back();
+        commands.back().id = new_object_id();
+        commands.back().name = "Command " + std::to_string(commands.size());
+        command_ = commands.size() - 1;
+    }
+    if (commands.empty()) {
+        return;
+    }
+    select_item("Command", commands, command_);
+    ImGui::SameLine();
+    if (ImGui::Button("Remove command")) {
+        commands.erase(commands.begin() + command_);
+        return;
+    }
+    auto& command = commands[command_];
+    ImGui::PushID(command.id.c_str());
+    ImGui::InputText("Name", &command.name);
+    choice("Input button", command.button, action_names);
+    choice("Destination", command.target, action_names);
+    integer("Priority (lowest wins)", command.priority, -1000, 1000);
+    ImGui::TextWrapped("Directions are relative to facing. Commands with equal priority use list order.");
+    if (ImGui::Button("236")) {
+        command.motion = {2, 3, 6};
+        command.charge_direction = 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("623")) {
+        command.motion = {6, 2, 3};
+        command.charge_direction = 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("[4]6")) {
+        command.motion = {6};
+        command.charge_direction = 4;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("[2]8")) {
+        command.motion = {8};
+        command.charge_direction = 2;
+    }
+    for (std::size_t i = 0; i < command.motion.size();) {
+        ImGui::PushID(static_cast<int>(i));
+        auto& step = command.motion[i];
+        auto index = static_cast<std::uint8_t>(step - 1);
+        if (choice(("Step " + std::to_string(i + 1)).c_str(), index, motion_directions)) {
+            step = index + 1;
+        }
+        ImGui::SameLine();
+        const bool remove = ImGui::Button("Remove");
+        ImGui::PopID();
+        if (remove) {
+            command.motion.erase(command.motion.begin() + i);
+        } else {
+            ++i;
+        }
+    }
+    if (command.motion.size() < max_motion_steps && ImGui::Button("Add motion step")) {
+        command.motion.push_back(6);
+    }
+    if (!command.motion.empty()) {
+        integer("Motion window (ticks)", command.motion_ticks, 1, 60);
+        integer("Trailing neutral (ticks)", command.end_grace, 0, 12);
+    }
+    auto charge = static_cast<std::uint8_t>(command.charge_direction > 5 ?
+        command.charge_direction - 1 : command.charge_direction);
+    if (choice("Charge direction", charge, charge_directions)) {
+        command.charge_direction = charge >= 5 ? charge + 1 : charge;
+    }
+    if (command.charge_direction != 0) {
+        integer("Charge hold (ticks)", command.charge_ticks, 1, 180);
+    }
+    ImGui::PopID();
 }
 
 void CombatEditor::stages(Project& project, const std::filesystem::path& manifest) {
@@ -277,6 +397,8 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
             rules, 1, project.stages[stage_play_]);
         pause_ = false;
         event_.clear();
+        command_event_.clear();
+        cancel_event_.clear();
         input.clear();
     }
     if (!match_) {
@@ -295,6 +417,7 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
     const bool step = ImGui::Button("Step tick");
     ImGui::SameLine();
     ImGui::Checkbox("Show boxes", &boxes_);
+    ImGui::Checkbox("Command and combo debugger", &command_debug_);
 
     const bool focused = window_focused && ImGui::IsWindowFocused() && !ImGui::GetIO().WantTextInput;
     const unsigned steps = step ? 1u : (pause_ || !focused ? 0u : ticks);
@@ -302,7 +425,11 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
         const auto events = match_->step(input.take());
         for (const auto& entry : events.entries()) {
             auto message = event_message(entry);
-            if (!message.empty()) {
+            if (entry.kind == EventKind::CommandMatched) {
+                command_event_ = std::move(message);
+            } else if (entry.kind == EventKind::AttackCanceled) {
+                cancel_event_ = std::move(message);
+            } else if (!message.empty()) {
                 event_ = std::move(message);
             }
         }
@@ -318,6 +445,24 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
     }
     if (!event_.empty()) {
         ImGui::TextUnformatted(event_.c_str());
+    }
+    if (command_debug_) {
+        for (std::size_t i = 0; i < match_->state().fighters.size(); ++i) {
+            const auto& input_state = match_->state().fighters[i].commands;
+            const auto& opponent = match_->state().fighters[1 - i];
+            std::string history;
+            for (auto age = std::min<std::size_t>(input_state.size, 16); age > 0; --age) {
+                history += static_cast<char>('0' + input_state.recent(age - 1));
+            }
+            ImGui::TextWrapped("P%zu  Directions %s  |  Combo %d hits, %d damage  |  Last hit %d%%",
+                i + 1, history.c_str(), opponent.combo_hits, opponent.combo_damage, opponent.combo_scale);
+        }
+        if (!command_event_.empty()) {
+            ImGui::TextWrapped("%s", command_event_.c_str());
+        }
+        if (!cancel_event_.empty()) {
+            ImGui::TextWrapped("%s", cancel_event_.c_str());
+        }
     }
     return focused;
 }

@@ -92,14 +92,15 @@ Json read_document(const fs::path& path) {
 
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
-    if (!schema.is_number_integer() || (schema != 1 && schema != 2 && schema != 3 && schema != project_schema_version)) {
+    if (!schema.is_number_integer() ||
+        (schema != 1 && schema != 2 && schema != 3 && schema != 4 && schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
     Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}, {}};
     if (schema != 1) {
         project.characters = read_characters(document.at("characterDefinitions"), schema.get<int>());
     }
-    if (schema == 3 || schema == project_schema_version) {
+    if (schema >= 3) {
         project.stages = read_stages(document.at("stageDefinitions"));
     }
     validate(project);
@@ -255,6 +256,19 @@ void save_project(const fs::path& manifest, const Project& project) {
             for (std::size_t i = legacy_motion_count; i < motion_names.size(); ++i) {
                 if (character.at("animations").contains(std::string(motion_names[i]))) {
                     throw std::runtime_error("A legacy character already uses a reserved reaction animation name.");
+                }
+            }
+        }
+    }
+    if (document["schemaVersion"] >= 3 && document["schemaVersion"] < 5) {
+        for (const auto& character : previous) {
+            const auto& combat = character.at("combat");
+            if (combat.contains("commands") || combat.contains("buttonFallback") || combat.contains("comboScaling")) {
+                throw std::runtime_error("A legacy character already uses a reserved command or combo field.");
+            }
+            for (const auto action : action_names) {
+                if (combat.at("attacks").at(std::string(action)).contains("cancelRoutes")) {
+                    throw std::runtime_error("A legacy attack already uses the reserved cancel routes field.");
                 }
             }
         }

@@ -21,16 +21,21 @@ struct FighterState {
     bool face_right = true;
     std::uint64_t motion_tick = 0;
     InputState input;
+    CommandInput commands;
     int health = 1000, stun = 0;
     std::uint8_t attack_slot = no_attack;
     bool attack_connected = false;
     Fixed knockback;
     int meter = 0, armor = 0, down = 0, wake = 0;
     bool attack_fresh = false;
+    std::uint64_t attack_generation = 0;
+    Confirm confirm = Confirm::None;
+    int combo_hits = 0, combo_damage = 0, combo_scale = 100;
     void clear_attack() {
         attack_slot = no_attack;
         attack_connected = attack_fresh = false;
         armor = 0;
+        confirm = Confirm::None;
     }
     bool operator==(const FighterState&) const = default;
 };
@@ -41,6 +46,7 @@ struct ProjectileState {
     std::uint8_t owner = 0, attack_slot = 0;
     int remaining = 0;
     bool face_right = false;
+    std::uint64_t attack_generation = 0;
     bool operator==(const ProjectileState&) const = default;
 };
 
@@ -67,7 +73,8 @@ struct MatchState {
 
 enum class EventKind {
     MotionChanged, AnimationMarker, Hit, Blocked, RoundEnded,
-    Throw, ThrowClash, CounterHit, Armored, ProjectileSpawned, SuperStarted, CinematicCue
+    Throw, ThrowClash, CounterHit, Armored, ProjectileSpawned, SuperStarted, CinematicCue,
+    CommandMatched, AttackCanceled
 };
 struct MatchEvent {
     std::uint64_t tick;
@@ -83,7 +90,7 @@ struct MatchEvent {
 };
 
 struct TickEvents {
-    std::array<MatchEvent, max_cinematic_cues + 12> items{};
+    std::array<MatchEvent, max_cinematic_cues + 16> items{};
     std::size_t count = 0;
     std::span<const MatchEvent> entries() const { return {items.data(), count}; }
 };

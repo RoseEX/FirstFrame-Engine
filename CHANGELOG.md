@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.007
+
+- Add custom facing-relative motion and charge commands with configurable priority.
+- Add hit, block, and whiff cancel routes, combo damage scaling, and deterministic snapshot support.
+- Author commands and cancel routes in Studio and inspect input history, cancels, and combo damage in Local Match.
+- Save projects in schema 5 and retain support for opening schemas 1 through 4.
+
 ## 0.0.006
 
 - Add ground throws, projectiles, high and low guard, counter hits, armor and invulnerability.

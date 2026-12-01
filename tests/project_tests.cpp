@@ -73,7 +73,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":5})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":6})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -109,7 +109,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their i
     project.characters.push_back(character);
     save_project(manifest, project);
     CHECK(load_project(manifest) == project);
-    CHECK(read().find("\"schemaVersion\": 4") != std::string::npos);
+    CHECK(read().find("\"schemaVersion\": 5") != std::string::npos);
     CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
 }
 
@@ -250,8 +250,67 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 3 keeps original combat and upgrades ex
     save_project(manifest, modified);
     CHECK(load_project(manifest) == modified);
     const auto valid = read();
-    CHECK(valid.find("\"schemaVersion\": 4") != std::string::npos);
+    CHECK(valid.find("\"schemaVersion\": 5") != std::string::npos);
     move.projectile_speed = 0;
     CHECK_THROWS(save_project(manifest, modified));
     CHECK(read() == valid);
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Schema 4 preserves expanded combat and migrates commands and cancel routes") {
+    auto project = create_project(manifest, "Training");
+    Character character;
+    character.id = new_object_id();
+    character.attacks[0] = starter_attack(0);
+    character.attacks[0].advanced.launch = 11;
+    project.characters.push_back(character);
+    save_project(manifest, project);
+    auto legacy = read();
+    constexpr std::string_view current = "\"schemaVersion\": 5";
+    const auto version_position = legacy.find(current);
+    REQUIRE(version_position != std::string::npos);
+    legacy[version_position + current.size() - 1] = '4';
+    std::ofstream(manifest, std::ios::binary) << legacy;
+    REQUIRE(load_project(manifest) == project);
+
+    auto& fighter = project.characters[0];
+    fighter.button_fallback = false;
+    fighter.combo_decay = 25;
+    fighter.combo_minimum = 40;
+    fighter.attacks[0].cancels = {{new_object_id(), 3, 5, 4, CancelCondition::HitOrBlock}};
+    Command command;
+    command.id = new_object_id();
+    command.name = "Charged forward";
+    command.motion = {6};
+    command.charge_direction = 4;
+    command.button = 1;
+    command.target = 3;
+    command.priority = -25;
+    fighter.commands.push_back(command);
+    save_project(manifest, project);
+    REQUIRE(load_project(manifest) == project);
+    auto document = read();
+    const auto position = document.find("\"chargeDirection\"");
+    REQUIRE(position != std::string::npos);
+    document.insert(position, "\"commandExtension\": true, ");
+    const auto route = document.find("\"condition\": \"Hit or Block\"");
+    REQUIRE(route != std::string::npos);
+    document.insert(route, "\"routeExtension\": true, ");
+    std::ofstream(manifest) << document;
+    fighter.commands[0].name = "Updated charge";
+    save_project(manifest, project);
+    CHECK(load_project(manifest) == project);
+    const auto valid = read();
+    CHECK(valid.find("commandExtension") != std::string::npos);
+    CHECK(valid.find("routeExtension") != std::string::npos);
+    fighter.commands[0].charge_direction = 5;
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == valid);
+
+    const auto collision = legacy.find("\"maxHealth\"");
+    REQUIRE(collision != std::string::npos);
+    legacy.insert(collision, "\"commands\": \"legacy extension\", ");
+    std::ofstream(manifest, std::ios::binary) << legacy;
+    CHECK(load_project(manifest).characters[0].commands.empty());
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == legacy);
 }

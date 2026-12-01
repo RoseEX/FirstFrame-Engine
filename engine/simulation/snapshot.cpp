@@ -5,10 +5,11 @@
 
 namespace firstframe {
 namespace {
-constexpr std::uint8_t version = 3;
+constexpr std::uint8_t version = 4;
 constexpr std::size_t snapshot_size = 1 + 8 + 4 + 4 + 2 + 1 +
     2 * (4 + 4 * 4 + 2 + 8 + 2 + 2 + 1 + 1 + 1 + InputState::history_size + 4 + 9) +
-    2 + 8 + 8 + max_projectiles * 21 + max_cinematic_cues * 18;
+    2 * (CommandInput::capacity + 4 * 4 + 2 + 2 + 8 + 1 + 2 + 2 + 1) +
+    2 + 8 + 8 + max_projectiles * 29 + max_cinematic_cues * 18;
 
 void write(std::vector<std::uint8_t>& bytes, std::uint64_t value, unsigned width) {
     for (unsigned i = 0; i < width; ++i) {
@@ -65,6 +66,19 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, actor.down, 2);
         write(bytes, actor.wake, 2);
         write(bytes, actor.attack_fresh, 1);
+        write(bytes, actor.commands.size, 2);
+        write(bytes, actor.commands.cursor, 2);
+        for (auto direction : actor.commands.directions) {
+            write(bytes, direction, 1);
+        }
+        for (auto matches : actor.commands.matches) {
+            write(bytes, matches, 4);
+        }
+        write(bytes, actor.attack_generation, 8);
+        write(bytes, static_cast<std::uint8_t>(actor.confirm), 1);
+        write(bytes, actor.combo_hits, 2);
+        write(bytes, actor.combo_damage, 2);
+        write(bytes, actor.combo_scale, 1);
     }
     write(bytes, state_.super_freeze, 2);
     write(bytes, state_.next_projectile_id, 8);
@@ -77,6 +91,7 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, shot.attack_slot, 1);
         write(bytes, shot.remaining, 2);
         write(bytes, shot.face_right, 1);
+        write(bytes, shot.attack_generation, 8);
     }
     for (const auto& cue : state_.cues) {
         write(bytes, cue.id, 8);
@@ -164,6 +179,49 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             return false;
         }
         actor.attack_fresh = fresh != 0;
+        actor.commands.size = static_cast<std::uint16_t>(reader.read(2));
+        actor.commands.cursor = static_cast<std::uint16_t>(reader.read(2));
+        if (actor.commands.size != std::min<std::uint64_t>(restored.tick, CommandInput::capacity) ||
+            actor.commands.cursor != restored.tick % CommandInput::capacity) {
+            return false;
+        }
+        for (std::size_t index = 0; index < actor.commands.directions.size(); ++index) {
+            const auto direction = reader.read(1);
+            if (index < actor.commands.size ? (direction < 1 || direction > 9) : direction != 0) {
+                return false;
+            }
+            actor.commands.directions[index] = static_cast<std::uint8_t>(direction);
+        }
+        for (std::size_t button = 0; button < actor.commands.matches.size(); ++button) {
+            auto& matches = actor.commands.matches[button];
+            matches = static_cast<std::uint32_t>(reader.read(4));
+            std::uint32_t allowed = 0;
+            if (actor.input.action_ages[button] != InputState::expired) {
+                const auto& commands = characters_[i].commands;
+                for (std::size_t command = 0; command < std::min(commands.size(), max_commands); ++command) {
+                    if (commands[command].button == button) {
+                        allowed |= std::uint32_t{1} << command;
+                    }
+                }
+            }
+            if ((matches & ~allowed) != 0) {
+                return false;
+            }
+        }
+        actor.attack_generation = reader.read(8);
+        const auto confirm = reader.read(1);
+        actor.combo_hits = static_cast<int>(reader.read(2));
+        actor.combo_damage = static_cast<int>(reader.read(2));
+        actor.combo_scale = static_cast<int>(reader.read(1));
+        if (confirm > static_cast<unsigned>(Confirm::Block) || actor.attack_generation > restored.tick ||
+            (actor.attack_slot != no_attack && actor.attack_generation == 0) ||
+            ((actor.attack_slot == no_attack || actor.attack_fresh) && confirm != 0) ||
+            actor.combo_damage > characters_[i].max_health - actor.health ||
+            actor.combo_scale < 1 || actor.combo_scale > 100 ||
+            (actor.combo_hits == 0 && (actor.combo_damage != 0 || actor.combo_scale != 100))) {
+            return false;
+        }
+        actor.confirm = static_cast<Confirm>(confirm);
     }
     restored.super_freeze = static_cast<int>(reader.read(2));
     restored.next_projectile_id = reader.read(8);
@@ -180,6 +238,7 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         shot.remaining = static_cast<int>(reader.read(2));
         const auto facing = reader.read(1);
         shot.face_right = facing != 0;
+        shot.attack_generation = reader.read(8);
         if (shot.id == 0) {
             if (shot != ProjectileState{}) {
                 return false;
@@ -188,7 +247,8 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             if (shot.id >= restored.next_projectile_id || shot.owner >= characters_.size() ||
                 shot.attack_slot >= default_action_priority.size() || facing > 1 || shot.remaining < 1 ||
                 shot.x < Fixed::pixels(stage_.left - 256) || shot.x > Fixed::pixels(stage_.right + 256) ||
-                shot.y != Fixed::pixels(stage_.ground)) {
+                shot.y != Fixed::pixels(stage_.ground) || shot.attack_generation == 0 ||
+                shot.attack_generation > restored.fighters[shot.owner].attack_generation) {
                 return false;
             }
             const auto& attack = characters_[shot.owner].attacks[shot.attack_slot];

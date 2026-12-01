@@ -27,3 +27,10 @@ To start with a complete original game, enter an unused manifest path under **Pr
 2. Set **Guard level** for a strike or projectile. Expand **Advanced combat** to set launch, knockdown, counter bonuses, and invulnerability or armor windows. Window start frames are zero-based. Author **Knockdown** and **Wake Up** animations as needed.
 3. For a super, enable the character's meter in **Meter and wake-up**, then set the move's cost and freeze ticks. **Cinematic cue** can schedule a named event on activation or hit. Delay is measured in gameplay ticks, excluding freezes.
 4. Restart **Local Match** to apply edits. Use the collision overlay, meter and frame readouts, and last-event message to inspect the result.
+
+## Author commands and combos
+
+1. Enable the destination move in **Attacks**. In **Commands**, select **Add command** and choose the input button and destination. Use a preset such as **236** for down, down-forward, forward or **[4]6** for hold back, then forward. Edit the steps, charge hold, and timing for custom commands.
+2. Set command priorities when two commands use the same input. A lower number wins when both destinations are available. Keep **Allow direct L / M / H / S attacks** enabled for ordinary button presses. Configure the damage drop per hit and minimum combo damage on the same tab.
+3. In **Attacks**, pick the opening move, expand **Cancel routes**, and select **Add cancel route**. Set the destination, confirm requirement, first frame, and window length. For an L-to-M hit cancel, set the destination to M and the requirement to **Hit**. The first frame uses zero-based numbering.
+4. Restart **Local Match** and enable **Command and combo debugger**. The direction history runs oldest to newest. The panel shows each player's combo hits, damage, and last damage multiplier, plus the latest matched command and cancel. Pause and step by tick to check timing.

@@ -154,6 +154,75 @@ int setting(const Json& object, const char* field, int fallback, int minimum, in
     return integer(object.value(field, Json(fallback)), minimum, maximum);
 }
 
+void read_commands(Character& character, const Json& combat) {
+    character.button_fallback = combat.value("buttonFallback", true);
+    const auto scaling = combat.value("comboScaling", Json::object());
+    character.combo_decay = setting(scaling, "decay", 0, 0, 100);
+    character.combo_minimum = setting(scaling, "minimum", 20, 1, 100);
+    const auto rows = combat.value("commands", Json::array());
+    check_array(rows, max_commands);
+    std::set<std::string> ids;
+    for (const auto& row : rows) {
+        Command command;
+        command.id = checked_id(row, ids);
+        command.name = string_field(row.at("name"), 100, true);
+        command.button = read_choice<std::uint8_t>(row, "button", action_names);
+        command.target = read_choice<std::uint8_t>(row, "target", action_names);
+        command.priority = setting(row, "priority", 0, -1000, 1000);
+        command.motion_ticks = setting(row, "motionTicks", 18, 1, 60);
+        command.end_grace = setting(row, "endGrace", 3, 0, 12);
+        command.charge_direction = static_cast<std::uint8_t>(setting(row, "chargeDirection", 0, 0, 9));
+        command.charge_ticks = setting(row, "chargeTicks", 45, 1, 180);
+        if (command.charge_direction == 5) {
+            throw std::runtime_error("A charge must hold a non-neutral direction.");
+        }
+        const auto motion = row.value("motion", Json::array());
+        check_array(motion, max_motion_steps);
+        for (const auto& step : motion) {
+            command.motion.push_back(static_cast<std::uint8_t>(integer(step, 1, 9)));
+        }
+        character.commands.push_back(std::move(command));
+    }
+}
+
+void read_routes(Attack& attack, const Json& value) {
+    const auto rows = value.value("cancelRoutes", Json::array());
+    check_array(rows, max_cancel_routes);
+    std::set<std::string> ids;
+    for (const auto& row : rows) {
+        attack.cancels.push_back({checked_id(row, ids),
+            read_choice<std::uint8_t>(row, "target", action_names),
+            setting(row, "first", 0, 0, 1799), setting(row, "ticks", 8, 1, 1800),
+            read_choice<CancelCondition>(row, "condition", cancel_condition_names)});
+    }
+}
+
+Json update_commands(const std::vector<Command>& commands, const Json& old_rows) {
+    const auto index = index_objects(old_rows);
+    auto rows = Json::array();
+    for (const auto& command : commands) {
+        auto row = previous_object(index, command.id);
+        row.update(Json{{"id", command.id}, {"name", command.name}, {"button", action_names.at(command.button)},
+            {"target", action_names.at(command.target)}, {"priority", command.priority}, {"motion", command.motion},
+            {"motionTicks", command.motion_ticks}, {"endGrace", command.end_grace},
+            {"chargeDirection", command.charge_direction}, {"chargeTicks", command.charge_ticks}});
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+Json update_routes(const std::vector<CancelRoute>& routes, const Json& old_rows) {
+    const auto index = index_objects(old_rows);
+    auto rows = Json::array();
+    for (const auto& route : routes) {
+        auto row = previous_object(index, route.id);
+        row.update(Json{{"id", route.id}, {"target", action_names.at(route.target)}, {"first", route.first},
+            {"ticks", route.ticks}, {"condition", cancel_condition_names.at(static_cast<std::size_t>(route.condition))}});
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 AdvancedAttack read_advanced(const Json& data) {
     AdvancedAttack move;
     move.kind = read_choice<AttackKind>(data, "kind", attack_kind_names);
@@ -221,9 +290,9 @@ Attack read_attack(const Json& value, bool expanded) {
     return attack;
 }
 
-void read_combat(Character& character, const Json& combat, bool expanded) {
+void read_combat(Character& character, const Json& combat, int schema) {
     character.max_health = integer(combat.at("maxHealth"), 1, 10000);
-    if (expanded) {
+    if (schema >= 4) {
         const auto data = combat.value("advanced", Json::object());
         character.meter_max = setting(data, "meterMax", 0, 0, 10000);
         character.meter_start = setting(data, "meterStart", 0, 0, character.meter_max);
@@ -243,12 +312,30 @@ void read_combat(Character& character, const Json& combat, bool expanded) {
             throw std::runtime_error("Attack priority must contain L, M, H, S once each.");
         }
         character.attack_priority[i] = slot;
-        character.attacks[i] = read_attack(combat.at("attacks").at(std::string(action_names[i])), expanded);
+        const auto& attack = combat.at("attacks").at(std::string(action_names[i]));
+        character.attacks[i] = read_attack(attack, schema >= 4);
+        if (schema >= 5) {
+            read_routes(character.attacks[i], attack);
+        }
+    }
+    if (schema >= 5) {
+        read_commands(character, combat);
     }
 }
 
 Json update_combat(const Character& character, Json data) {
     data["maxHealth"] = character.max_health;
+    if (!character.commands.empty() || data.contains("commands")) {
+        data["commands"] = update_commands(character.commands, data.value("commands", Json::array()));
+    }
+    if (!character.button_fallback || data.contains("buttonFallback")) {
+        data["buttonFallback"] = character.button_fallback;
+    }
+    if (character.combo_decay != 0 || character.combo_minimum != 20 || data.contains("comboScaling")) {
+        auto scaling = data.value("comboScaling", Json::object());
+        scaling.update(Json{{"decay", character.combo_decay}, {"minimum", character.combo_minimum}});
+        data["comboScaling"] = std::move(scaling);
+    }
     if (character.meter_max || character.meter_start || character.wake_up || data.contains("advanced")) {
         auto advanced = data.value("advanced", Json::object());
         advanced.update(Json{{"meterMax", character.meter_max}, {"meterStart", character.meter_start},
@@ -272,6 +359,9 @@ Json update_combat(const Character& character, Json data) {
             {"knockback", a.knockback}, {"frameHitboxes", a.frame_hitboxes}, {"hitbox", rect_json(a.hitbox)}});
         if (a.advanced != AdvancedAttack{} || value.contains("advanced")) {
             value["advanced"] = update_advanced(a.advanced, value.value("advanced", Json::object()));
+        }
+        if (!a.cancels.empty() || value.contains("cancelRoutes")) {
+            value["cancelRoutes"] = update_routes(a.cancels, value.value("cancelRoutes", Json::array()));
         }
         attacks[key] = std::move(value);
     }
@@ -312,7 +402,7 @@ std::vector<Character> read_characters(const Json& definitions, int schema) {
             }
         }
         if (schema >= 3) {
-            read_combat(character, data.at("combat"), schema >= 4);
+            read_combat(character, data.at("combat"), schema);
             const auto appearance = data.value("spriteAppearance", Json::object());
             character.sprite_appearance.scale_percent = integer(appearance.value("scalePercent", Json(100)),
                 SpriteAppearance::min_scale, SpriteAppearance::max_scale);

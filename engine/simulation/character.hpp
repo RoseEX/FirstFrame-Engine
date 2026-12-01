@@ -1,5 +1,6 @@
 #pragma once
 #include "core/fixed.hpp"
+#include "simulation/commands.hpp"
 
 #include <array>
 #include <cstddef>
@@ -105,6 +106,7 @@ struct Attack {
     bool frame_hitboxes = false;
     Rect hitbox{12, 24, 58, 44};
     AdvancedAttack advanced;
+    std::vector<CancelRoute> cancels;
     int length() const { return startup + active + recovery; }
     bool operator==(const Attack&) const = default;
 };
@@ -128,6 +130,9 @@ struct Character {
     std::array<int, 4> attack_priority{0, 1, 2, 3};
     SpriteAppearance sprite_appearance;
     int meter_max = 0, meter_start = 0, wake_up = 0;
+    std::vector<Command> commands;
+    bool button_fallback = true;
+    int combo_decay = 0, combo_minimum = 20;
     bool operator==(const Character&) const = default;
 };
 
