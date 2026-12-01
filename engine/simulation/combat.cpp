@@ -44,6 +44,7 @@ struct Contact {
     bool push_right;
     std::size_t projectile = max_projectiles;
     bool blocked = false, armored = false, counter = false;
+    std::optional<ScriptAttack> scripted_attack;
 };
 
 }
@@ -55,13 +56,19 @@ WorldRect Match::projectile_box(const ProjectileState& projectile) const {
 
 void Match::schedule_cue(std::size_t player, std::uint8_t slot, CueTrigger trigger) {
     const auto& cue = characters_[player].attacks[slot].advanced.cue;
-    if (cue.trigger != trigger || state_.next_cue_id == std::numeric_limits<std::uint64_t>::max()) {
+    if (cue.trigger == trigger) {
+        queue_cue(player, slot, cue.delay);
+    }
+}
+
+void Match::queue_cue(std::size_t player, std::uint8_t slot, int delay, ScriptName name) {
+    if (state_.next_cue_id == std::numeric_limits<std::uint64_t>::max()) {
         return;
     }
     const auto empty = std::ranges::find(state_.cues, std::uint64_t{0}, &ScheduledCue::id);
     if (empty != state_.cues.end()) {
-        *empty = {state_.next_cue_id++, std::uint64_t(state_.round_ticks) + cue.delay,
-            static_cast<std::uint8_t>(player), slot};
+        *empty = {state_.next_cue_id++, std::uint64_t(state_.round_ticks) + delay,
+            static_cast<std::uint8_t>(player), slot, name};
     }
 }
 
@@ -77,12 +84,24 @@ void Match::emit_cues(TickEvents& events) {
         if (!next) {
             return;
         }
-        const auto owner = next->owner;
-        const auto& cue = characters_[owner].attacks[next->attack_slot].advanced.cue;
-        const auto& actor = state_.fighters[owner];
-        events.items[events.count++] = {state_.tick, actor.id, EventKind::CinematicCue, actor.motion,
-            0, cue.name, 0, state_.fighters[1 - owner].id, next->id};
+        const auto scheduled = *next;
         *next = {};
+        const auto owner = scheduled.owner;
+        const auto& actor = state_.fighters[owner];
+        const auto& script = characters_[owner].script;
+        const auto can_script = [&] {
+            return script.enabled && script.cinematics && actor.script.fault == ScriptFault::None;
+        };
+        const auto name = scheduled.attack_slot == no_attack ? script_name(scheduled.script_name) :
+            std::string_view(characters_[owner].attacks[scheduled.attack_slot].advanced.cue.name);
+        if (can_script() && !run_character_script(owner, ScriptEvent::CinematicCondition, events, name).condition) {
+            continue;
+        }
+        events.items[events.count++] = {state_.tick, actor.id, EventKind::CinematicCue, actor.motion,
+            0, std::string(name), 0, state_.fighters[1 - owner].id, scheduled.id};
+        if (can_script()) {
+            run_character_script(owner, ScriptEvent::Cinematic, events, name);
+        }
     }
 }
 
@@ -99,7 +118,8 @@ void Match::resolve_contacts(TickEvents& events) {
         const auto empty = std::ranges::find(projectiles, std::uint64_t{0}, &ProjectileState::id);
         if (empty != projectiles.end() && state_.next_projectile_id != std::numeric_limits<std::uint64_t>::max()) {
             *empty = {state_.next_projectile_id++, actor.x, actor.y, static_cast<std::uint8_t>(i),
-                actor.attack_slot, attack->advanced.projectile_lifetime, actor.face_right, actor.attack_generation};
+                actor.attack_slot, attack->advanced.projectile_lifetime, actor.face_right, actor.attack_generation,
+                actor.scripted_attack};
             events.items[events.count++] = {state_.tick, actor.id, EventKind::ProjectileSpawned, actor.motion,
                 0, {}, 0, 0, empty->id};
         }
@@ -157,6 +177,8 @@ void Match::resolve_contacts(TickEvents& events) {
             }
         }
         if (auto& hit = contacts[i]) {
+            hit->scripted_attack = hit->projectile == max_projectiles ? actor.scripted_attack :
+                projectiles[hit->projectile].scripted_attack;
             const auto& move = characters_[i].attacks[hit->slot].advanced;
             const auto* armor = current_attack(defender, characters_[1 - i]);
             hit->blocked = move.kind != AttackKind::Throw && guarding(defender, stage_, rules_, move.guard, hit->push_right);
@@ -212,7 +234,8 @@ void Match::resolve_contacts(TickEvents& events) {
         const auto& attack = characters_[i].attacks[hit->slot];
         const auto& move = attack.advanced;
         const auto& character = characters_[i];
-        const int base_damage = attack.damage + (hit->counter ? move.counter_damage : 0);
+        const auto stats = hit->scripted_attack.value_or(ScriptAttack{attack.damage, attack.hitstun, attack.knockback});
+        const int base_damage = stats.damage + (hit->counter ? move.counter_damage : 0);
         const int scale = std::clamp(100 - defender.combo_hits * character.combo_decay,
             std::clamp(character.combo_minimum, 1, 100), 100);
         const int scaled_damage = base_damage > 0 ? std::max(1, base_damage * scale / 100) : 0;
@@ -235,8 +258,8 @@ void Match::resolve_contacts(TickEvents& events) {
             --defender.armor;
         } else {
             defender.clear_attack();
-            defender.stun = hit->blocked ? attack.blockstun : attack.hitstun + (hit->counter ? move.counter_stun : 0);
-            auto velocity = Fixed::pixels(attack.knockback);
+            defender.stun = hit->blocked ? attack.blockstun : stats.stun + (hit->counter ? move.counter_stun : 0);
+            auto velocity = Fixed::pixels(stats.knockback);
             if (hit->blocked) {
                 velocity = Fixed::raw(velocity.bits() / 2);
             } else if (move.launch > 0) {

@@ -154,6 +154,15 @@ int setting(const Json& object, const char* field, int fallback, int minimum, in
     return integer(object.value(field, Json(fallback)), minimum, maximum);
 }
 
+ScriptDefinition read_script(const Json& data) {
+    integer(data.at("apiVersion"), script_api_version, script_api_version);
+    auto source = data.at("source").get<std::string>();
+    if (source.size() > max_script_source || source.find('\0') != std::string::npos) {
+        throw std::runtime_error("Character scripts must be source text up to 16 KiB.");
+    }
+    return {data.value("enabled", false), data.value("attacks", false), data.value("cinematics", false), std::move(source)};
+}
+
 void read_commands(Character& character, const Json& combat) {
     character.button_fallback = combat.value("buttonFallback", true);
     const auto scaling = combat.value("comboScaling", Json::object());
@@ -408,6 +417,9 @@ std::vector<Character> read_characters(const Json& definitions, int schema) {
                 SpriteAppearance::min_scale, SpriteAppearance::max_scale);
             character.sprite_appearance.flip_horizontal = appearance.value("flipHorizontal", false);
         }
+        if (schema >= 6 && data.contains("script")) {
+            character.script = read_script(data.at("script"));
+        }
         characters.push_back(std::move(character));
     }
     return characters;
@@ -436,6 +448,13 @@ Json write_characters(const std::vector<Character>& characters, const Json& prev
             animations[key] = update_animation(character.animations[i], animations.value(key, Json::object()));
         }
         updated["combat"] = update_combat(character, updated.value("combat", Json::object()));
+        if (character.script != ScriptDefinition{} || updated.contains("script")) {
+            const auto& script = character.script;
+            auto settings = updated.value("script", Json::object());
+            settings.update(Json{{"apiVersion", script_api_version}, {"enabled", script.enabled},
+                {"attacks", script.attacks}, {"cinematics", script.cinematics}, {"source", script.source}});
+            updated["script"] = std::move(settings);
+        }
         const auto& appearance = character.sprite_appearance;
         if (appearance != SpriteAppearance{} || updated.contains("spriteAppearance")) {
             auto settings = updated.value("spriteAppearance", Json::object());

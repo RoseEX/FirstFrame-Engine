@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.008
+
+- Add optional Lua 5.4 gameplay scripting and the versioned FirstFrame API.
+- Author character states, integer resources, and attack variants. Schedule and filter cinematic cues on the gameplay clock.
+- Edit and validate per-character scripts in Studio and inspect their live resources and faults in Local Match.
+- Save projects in schema 6 and include script state, cues, and attack overrides in deterministic snapshots.
+
 ## 0.0.007
 
 - Add custom facing-relative motion and charge commands with configurable priority.

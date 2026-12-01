@@ -149,7 +149,8 @@ bool can_start(const FighterState& fighter, const Stage& stage) {
         !fighter.attack_fresh && fighter.attack_generation != std::numeric_limits<std::uint64_t>::max();
 }
 
-bool start_attack(FighterState& fighter, const Character& character, TickEvents& events, std::uint64_t tick) {
+bool start_attack(FighterState& fighter, const Character& character, TickEvents& events, std::uint64_t tick,
+    const ScriptResult& script) {
     const bool cancel = is_cancel(fighter, character);
     const auto permitted = [&](std::uint8_t slot) {
         const auto& attack = character.attacks[slot];
@@ -171,7 +172,11 @@ bool start_attack(FighterState& fighter, const Character& character, TickEvents&
         }
     }
     std::uint8_t button = no_attack, slot = no_attack;
-    if (chosen) {
+    const bool scripted = script.attack_slot != no_script_attack && permitted(script.attack_slot);
+    if (scripted) {
+        chosen = nullptr;
+        button = slot = script.attack_slot;
+    } else if (chosen) {
         button = chosen->button;
         slot = chosen->target;
     } else if (character.button_fallback) {
@@ -205,6 +210,7 @@ bool start_attack(FighterState& fighter, const Character& character, TickEvents&
     fighter.attack_connected = false;
     fighter.attack_fresh = true;
     fighter.confirm = Confirm::None;
+    fighter.scripted_attack = scripted ? std::optional{script.attack} : std::nullopt;
     fighter.armor = attack.advanced.armor_hits;
     fighter.meter -= attack.advanced.meter_cost;
     fighter.motion_tick = 0;
@@ -381,9 +387,15 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     }
 
     const std::array previous{fighters[0].motion, fighters[1].motion};
+    std::array<ScriptResult, 2> script_requests{};
+    for (std::size_t i = 0; i < fighters.size(); ++i) {
+        if (characters_[i].script.enabled && fighters[i].script.fault == ScriptFault::None) {
+            script_requests[i] = run_character_script(i, ScriptEvent::Tick, events);
+        }
+    }
     for (std::size_t i = 0; i < fighters.size(); ++i) {
         auto& actor = fighters[i];
-        if (can_start(actor, stage_) && start_attack(actor, characters_[i], events, state_.tick)) {
+        if (can_start(actor, stage_) && start_attack(actor, characters_[i], events, state_.tick, script_requests[i])) {
             const auto& move = characters_[i].attacks[actor.attack_slot].advanced;
             schedule_cue(i, actor.attack_slot, CueTrigger::Activation);
             if (move.super_freeze > 0) {
@@ -436,10 +448,25 @@ TickEvents Match::step(const PlayerInputs& inputs) {
 }
 
 std::uint32_t Match::next_random() {
-    auto& value = state_.rng;
-    value ^= value << 13;
-    value ^= value >> 17;
-    value ^= value << 5;
-    return value;
+    state_.rng = advance_rng(state_.rng);
+    return state_.rng;
+}
+
+ScriptResult Match::run_character_script(std::size_t player, ScriptEvent event, TickEvents& events, std::string_view cue) {
+    auto& fighter = state_.fighters[player];
+    const auto& opponent = state_.fighters[1 - player];
+    const ScriptContext context{event, state_.round_ticks, fighter.id, opponent.id,
+        fighter.health, opponent.health, fighter.meter, fighter.commands.recent(0),
+        fighter.input.held(), fighter.input.pressed(), motion_names[static_cast<std::size_t>(fighter.motion)], cue};
+    auto result = run_script(characters_[player].script, context, fighter.script, state_.rng);
+    fighter.script = result.state;
+    state_.rng = result.rng;
+    if (fighter.script.fault != ScriptFault::None) {
+        events.items[events.count++] = {state_.tick, fighter.id, EventKind::ScriptFault, fighter.motion, 0,
+            std::string(script_fault_message(fighter.script.fault)), static_cast<int>(fighter.script.fault)};
+    } else if (!script_name(result.cue).empty()) {
+        queue_cue(player, no_attack, result.delay, result.cue);
+    }
+    return result;
 }
 }

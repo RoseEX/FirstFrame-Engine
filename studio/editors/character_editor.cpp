@@ -155,6 +155,10 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
             combat_.commands(project.characters[selected_]);
             ImGui::EndTabItem();
         }
+        if (!project.characters.empty() && ImGui::BeginTabItem("Scripts")) {
+            combat_.scripts(project.characters[selected_]);
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Stages")) {
             combat_.stages(project, manifest);
             ImGui::EndTabItem();
@@ -472,6 +476,7 @@ void CharacterEditor::draw_movement(const Project& project, const std::filesyste
     if (ImGui::Button("Start / reset preview")) {
         auto characters = std::array{project.characters[selected_], project.characters[dummy_]};
         for (auto& character : characters) {
+            character.script.enabled = false;
             for (auto& attack : character.attacks) {
                 attack.enabled = false;
             }

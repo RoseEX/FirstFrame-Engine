@@ -34,3 +34,11 @@ To start with a complete original game, enter an unused manifest path under **Pr
 2. Set command priorities when two commands use the same input. A lower number wins when both destinations are available. Keep **Allow direct L / M / H / S attacks** enabled for ordinary button presses. Configure the damage drop per hit and minimum combo damage on the same tab.
 3. In **Attacks**, pick the opening move, expand **Cancel routes**, and select **Add cancel route**. Set the destination, confirm requirement, first frame, and window length. For an L-to-M hit cancel, set the destination to M and the requirement to **Hit**. The first frame uses zero-based numbering.
 4. Restart **Local Match** and enable **Command and combo debugger**. The direction history runs oldest to newest. The panel shows each player's combo hits, damage, and last damage multiplier, plus the latest matched command and cancel. Pause and step by tick to check timing.
+
+## Author character scripts
+
+1. Select a character and open **Scripts**. Paste Lua source or choose **Insert starter script**. Enable the script and grant the attack or cinematic capability if the source uses it.
+2. Select **Validate source** to compile without running it. Save the project with Ctrl+S.
+3. Restart **Local Match**. The starter script increases `focus` and enters `focused` when you press the logical S action. The script readout shows state, age, resources, and any fault. The default Player 1 S key is J.
+
+See the [Lua gameplay API](scripting.md) for all hooks and functions.

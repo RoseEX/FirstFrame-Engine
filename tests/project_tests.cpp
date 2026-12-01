@@ -73,7 +73,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":6})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":7})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -109,7 +109,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their i
     project.characters.push_back(character);
     save_project(manifest, project);
     CHECK(load_project(manifest) == project);
-    CHECK(read().find("\"schemaVersion\": 5") != std::string::npos);
+    CHECK(read().find("\"schemaVersion\": 6") != std::string::npos);
     CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
 }
 
@@ -250,7 +250,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 3 keeps original combat and upgrades ex
     save_project(manifest, modified);
     CHECK(load_project(manifest) == modified);
     const auto valid = read();
-    CHECK(valid.find("\"schemaVersion\": 5") != std::string::npos);
+    CHECK(valid.find("\"schemaVersion\": 6") != std::string::npos);
     move.projectile_speed = 0;
     CHECK_THROWS(save_project(manifest, modified));
     CHECK(read() == valid);
@@ -265,7 +265,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 4 preserves expanded combat and migrate
     project.characters.push_back(character);
     save_project(manifest, project);
     auto legacy = read();
-    constexpr std::string_view current = "\"schemaVersion\": 5";
+    constexpr std::string_view current = "\"schemaVersion\": 6";
     const auto version_position = legacy.find(current);
     REQUIRE(version_position != std::string::npos);
     legacy[version_position + current.size() - 1] = '4';
@@ -311,6 +311,56 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 4 preserves expanded combat and migrate
     legacy.insert(collision, "\"commands\": \"legacy extension\", ");
     std::ofstream(manifest, std::ios::binary) << legacy;
     CHECK(load_project(manifest).characters[0].commands.empty());
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == legacy);
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Schema 5 migrates to optional Lua scripts while preserving extensions") {
+    auto project = create_project(manifest, "Script fixture");
+    Character character;
+    character.id = new_object_id();
+    project.characters.push_back(character);
+    save_project(manifest, project);
+    constexpr std::string_view current = "\"schemaVersion\": 6";
+    auto legacy = read();
+    const auto position = legacy.find(current);
+    REQUIRE(position != std::string::npos);
+    legacy[position + current.size() - 1] = '5';
+    std::ofstream(manifest, std::ios::binary) << legacy;
+    REQUIRE(load_project(manifest) == project);
+
+    auto& script = project.characters[0].script;
+    script = {true, false, true, "if ff.event == \"tick\" then\n    ff.set(\"test\", 1)\nend\n"};
+    save_project(manifest, project);
+    REQUIRE(load_project(manifest) == project);
+    auto document = read();
+    const auto field = document.find("\"apiVersion\": 1");
+    REQUIRE(field != std::string::npos);
+    document.insert(field, "\"scriptExtension\": true, ");
+    std::ofstream(manifest, std::ios::binary) << document;
+    script.attacks = true;
+    save_project(manifest, project);
+    REQUIRE(load_project(manifest) == project);
+    const auto valid = read();
+    CHECK(valid.find("scriptExtension") != std::string::npos);
+    script.source.assign(max_script_source + 1, ' ');
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == valid);
+
+    const auto version = valid.find("\"apiVersion\": 1");
+    REQUIRE(version != std::string::npos);
+    auto unsupported = valid;
+    unsupported[version + std::string_view("\"apiVersion\": ").size()] = '2';
+    std::ofstream(manifest, std::ios::binary) << unsupported;
+    CHECK_THROWS(load_project(manifest));
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == unsupported);
+
+    const auto character_field = legacy.find("\"animations\"");
+    REQUIRE(character_field != std::string::npos);
+    legacy.insert(character_field, "\"script\": \"legacy extension\", ");
+    std::ofstream(manifest, std::ios::binary) << legacy;
+    CHECK(load_project(manifest).characters[0].script == ScriptDefinition{});
     CHECK_THROWS(save_project(manifest, project));
     CHECK(read() == legacy);
 }

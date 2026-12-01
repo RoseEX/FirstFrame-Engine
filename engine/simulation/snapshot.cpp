@@ -5,11 +5,14 @@
 
 namespace firstframe {
 namespace {
-constexpr std::uint8_t version = 4;
+constexpr std::uint8_t version = 5;
+constexpr std::size_t script_attack_size = 6;
+constexpr std::size_t script_state_size = max_script_name + 4 + 1 + max_script_resources * (max_script_name + 4);
 constexpr std::size_t snapshot_size = 1 + 8 + 4 + 4 + 2 + 1 +
     2 * (4 + 4 * 4 + 2 + 8 + 2 + 2 + 1 + 1 + 1 + InputState::history_size + 4 + 9) +
     2 * (CommandInput::capacity + 4 * 4 + 2 + 2 + 8 + 1 + 2 + 2 + 1) +
-    2 + 8 + 8 + max_projectiles * 29 + max_cinematic_cues * 18;
+    2 * (script_state_size + script_attack_size) +
+    2 + 8 + 8 + max_projectiles * (29 + script_attack_size) + max_cinematic_cues * (18 + max_script_name);
 
 void write(std::vector<std::uint8_t>& bytes, std::uint64_t value, unsigned width) {
     for (unsigned i = 0; i < width; ++i) {
@@ -31,6 +34,84 @@ struct Reader {
 
     Fixed fixed() { return Fixed::raw(std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(read(4)))); }
 };
+
+void write_name(std::vector<std::uint8_t>& bytes, const ScriptName& name) {
+    for (const auto c : name) {
+        write(bytes, static_cast<std::uint8_t>(c), 1);
+    }
+}
+
+bool read_name(Reader& reader, ScriptName& name) {
+    for (auto& c : name) {
+        const auto value = reader.read(1);
+        if (value > 127) {
+            return false;
+        }
+        c = static_cast<char>(value);
+    }
+    const auto text = script_name(name);
+    return (text.empty() || valid_script_name(text)) &&
+        std::ranges::all_of(std::span(name).subspan(text.size()), [](char c) { return c == 0; });
+}
+
+void write_script(std::vector<std::uint8_t>& bytes, const ScriptState& state) {
+    write_name(bytes, state.state);
+    write(bytes, state.age, 4);
+    write(bytes, static_cast<std::uint8_t>(state.fault), 1);
+    for (const auto& resource : state.resources) {
+        write_name(bytes, resource.name);
+        write(bytes, static_cast<std::uint32_t>(resource.value), 4);
+    }
+}
+
+bool read_script(Reader& reader, ScriptState& state, std::uint64_t tick) {
+    if (!read_name(reader, state.state)) {
+        return false;
+    }
+    state.age = static_cast<std::uint32_t>(reader.read(4));
+    const auto fault = reader.read(1);
+    if (fault > static_cast<unsigned>(ScriptFault::Unavailable) || state.age > tick ||
+        (state.state == ScriptName{} && state.age != 0)) {
+        return false;
+    }
+    state.fault = static_cast<ScriptFault>(fault);
+    ScriptName previous{};
+    for (auto& resource : state.resources) {
+        if (!read_name(reader, resource.name)) {
+            return false;
+        }
+        resource.value = std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(reader.read(4)));
+        const bool named = resource.name != ScriptName{};
+        if (named != (resource.value != 0) || resource.name < previous ||
+            (named && resource.name == previous)) {
+            return false;
+        }
+        previous = resource.name;
+    }
+    return true;
+}
+
+void write_script_attack(std::vector<std::uint8_t>& bytes, const std::optional<ScriptAttack>& attack) {
+    const auto stats = attack.value_or(ScriptAttack{});
+    write(bytes, attack.has_value(), 1);
+    write(bytes, stats.damage, 2);
+    write(bytes, stats.stun, 2);
+    write(bytes, stats.knockback, 1);
+}
+
+bool read_script_attack(Reader& reader, std::optional<ScriptAttack>& attack) {
+    const auto present = reader.read(1);
+    const ScriptAttack stats{static_cast<int>(reader.read(2)), static_cast<int>(reader.read(2)),
+        static_cast<int>(reader.read(1))};
+    if (present > 1 || stats.damage > 10000 || stats.stun > 600 || stats.knockback > 64 ||
+        (present == 0 && stats != ScriptAttack{})) {
+        return false;
+    }
+    if (present == 1) {
+        attack = stats;
+    }
+    return true;
+}
 }
 
 std::vector<std::uint8_t> Match::snapshot() const {
@@ -79,6 +160,8 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, actor.combo_hits, 2);
         write(bytes, actor.combo_damage, 2);
         write(bytes, actor.combo_scale, 1);
+        write_script(bytes, actor.script);
+        write_script_attack(bytes, actor.scripted_attack);
     }
     write(bytes, state_.super_freeze, 2);
     write(bytes, state_.next_projectile_id, 8);
@@ -92,12 +175,14 @@ std::vector<std::uint8_t> Match::snapshot() const {
         write(bytes, shot.remaining, 2);
         write(bytes, shot.face_right, 1);
         write(bytes, shot.attack_generation, 8);
+        write_script_attack(bytes, shot.scripted_attack);
     }
     for (const auto& cue : state_.cues) {
         write(bytes, cue.id, 8);
         write(bytes, cue.due, 8);
         write(bytes, cue.owner, 1);
         write(bytes, cue.attack_slot, 1);
+        write_name(bytes, cue.script_name);
     }
     return bytes;
 }
@@ -222,6 +307,13 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
             return false;
         }
         actor.confirm = static_cast<Confirm>(confirm);
+        const auto& script = characters_[i].script;
+        if (!read_script(reader, actor.script, restored.tick) ||
+            !read_script_attack(reader, actor.scripted_attack) ||
+            (!script.enabled && actor.script != ScriptState{}) ||
+            (actor.scripted_attack && (actor.attack_slot == no_attack || !script.enabled || !script.attacks))) {
+            return false;
+        }
     }
     restored.super_freeze = static_cast<int>(reader.read(2));
     restored.next_projectile_id = reader.read(8);
@@ -239,6 +331,9 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         const auto facing = reader.read(1);
         shot.face_right = facing != 0;
         shot.attack_generation = reader.read(8);
+        if (!read_script_attack(reader, shot.scripted_attack)) {
+            return false;
+        }
         if (shot.id == 0) {
             if (shot != ProjectileState{}) {
                 return false;
@@ -252,8 +347,10 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
                 return false;
             }
             const auto& attack = characters_[shot.owner].attacks[shot.attack_slot];
+            const auto& script = characters_[shot.owner].script;
             if (!attack.enabled || attack.advanced.kind != AttackKind::Projectile ||
-                shot.remaining > attack.advanced.projectile_lifetime) {
+                shot.remaining > attack.advanced.projectile_lifetime ||
+                (shot.scripted_attack && (!script.enabled || !script.attacks))) {
                 return false;
             }
         }
@@ -263,15 +360,27 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
         cue.due = reader.read(8);
         cue.owner = static_cast<std::uint8_t>(reader.read(1));
         cue.attack_slot = static_cast<std::uint8_t>(reader.read(1));
+        if (!read_name(reader, cue.script_name)) {
+            return false;
+        }
         if (cue.id == 0) {
             if (cue != ScheduledCue{}) {
                 return false;
             }
-        } else if (cue.id >= restored.next_cue_id || cue.owner >= characters_.size() ||
-            cue.attack_slot >= default_action_priority.size() ||
-            cue.due < restored.round_ticks || cue.due > std::uint64_t(restored.round_ticks) + 1800 ||
-            !characters_[cue.owner].attacks[cue.attack_slot].enabled ||
-            characters_[cue.owner].attacks[cue.attack_slot].advanced.cue.trigger == CueTrigger::Off) {
+            continue;
+        }
+        if (cue.id >= restored.next_cue_id || cue.owner >= characters_.size() ||
+            cue.due < restored.round_ticks || cue.due > std::uint64_t(restored.round_ticks) + 1800) {
+            return false;
+        }
+        const auto& character = characters_[cue.owner];
+        if (cue.attack_slot == no_attack) {
+            if (!character.script.enabled || !character.script.cinematics || cue.script_name == ScriptName{}) {
+                return false;
+            }
+        } else if (cue.attack_slot >= character.attacks.size() || cue.script_name != ScriptName{} ||
+            !character.attacks[cue.attack_slot].enabled ||
+            character.attacks[cue.attack_slot].advanced.cue.trigger == CueTrigger::Off) {
             return false;
         }
     }

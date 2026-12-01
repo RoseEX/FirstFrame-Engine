@@ -1,6 +1,7 @@
 #pragma once
 #include "core/fixed.hpp"
 #include "simulation/commands.hpp"
+#include "simulation/script.hpp"
 
 #include <array>
 #include <cstddef>
@@ -133,6 +134,7 @@ struct Character {
     std::vector<Command> commands;
     bool button_fallback = true;
     int combo_decay = 0, combo_minimum = 20;
+    ScriptDefinition script;
     bool operator==(const Character&) const = default;
 };
 

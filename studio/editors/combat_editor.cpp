@@ -122,6 +122,7 @@ std::string event_message(const MatchEvent& event) {
         std::string(action_names[event.value]) + ".";
     case EventKind::AttackCanceled: return actor + " canceled " + event.marker +
         " at frame " + std::to_string(event.frame) + ".";
+    case EventKind::ScriptFault: return actor + " script disabled. " + event.marker;
     default: return {};
     }
 }
@@ -137,6 +138,8 @@ void CombatEditor::reset() {
     event_.clear();
     command_event_.clear();
     cancel_event_.clear();
+    script_character_.clear();
+    script_diagnostic_.clear();
     pause_ = false;
 }
 
@@ -314,6 +317,47 @@ void CombatEditor::commands(Character& character) {
     ImGui::PopID();
 }
 
+void CombatEditor::scripts(Character& character) {
+    if (script_character_ != character.id) {
+        script_character_ = character.id;
+        script_diagnostic_.clear();
+    }
+    auto& script = character.script;
+    ImGui::TextUnformatted(character.name.c_str());
+    ImGui::Text("Lua gameplay API %d", script_api_version);
+    if (!scripting_available()) {
+        ImGui::TextWrapped("This build can edit and save script source. Playtesting scripts requires a Lua-enabled build.");
+    }
+    ImGui::Checkbox("Enable character script", &script.enabled);
+    ImGui::Checkbox("Allow attack requests", &script.attacks);
+    ImGui::Checkbox("Allow cinematic conditions, cues and callbacks", &script.cinematics);
+    ImGui::SeparatorText("Lua source");
+    if (script.source.empty() && ImGui::Button("Insert starter script")) {
+        script.source =
+            "if ff.event == \"tick\" and ff.pressed(\"S\") then\n"
+            "    ff.set(\"focus\", ff.get(\"focus\") + 1)\n"
+            "    ff.transition(\"focused\")\n"
+            "end\n";
+        script_diagnostic_.clear();
+    }
+    std::array<char, max_script_source + 1> source{};
+    std::ranges::copy(script.source, source.begin());
+    if (ImGui::InputTextMultiline("##Lua source", source.data(), source.size(),
+            {-1, ImGui::GetTextLineHeight() * 12}, ImGuiInputTextFlags_AllowTabInput)) {
+        script.source = source.data();
+        script_diagnostic_.clear();
+    }
+    if (ImGui::Button("Validate source")) {
+        script_diagnostic_ = validate_script(script.source);
+        if (script_diagnostic_.empty()) {
+            script_diagnostic_ = "Source compiled. Restart Local Match to test the script.";
+        }
+    }
+    if (!script_diagnostic_.empty()) {
+        ImGui::TextWrapped("%s", script_diagnostic_.c_str());
+    }
+}
+
 void CombatEditor::stages(Project& project, const std::filesystem::path& manifest) {
     if (ImGui::Button("New stage") && project.stages.size() < 128) {
         Stage stage;
@@ -462,6 +506,25 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
         }
         if (!cancel_event_.empty()) {
             ImGui::TextWrapped("%s", cancel_event_.c_str());
+        }
+    }
+    for (std::size_t i = 0; i < match_->state().fighters.size(); ++i) {
+        if (!match_->character(i).script.enabled) {
+            continue;
+        }
+        const auto& script = match_->state().fighters[i].script;
+        const auto state = script_name(script.state);
+        if (script.fault != ScriptFault::None) {
+            ImGui::TextWrapped("P%zu  %s", i + 1, script_fault_message(script.fault).data());
+        } else {
+            ImGui::Text("P%zu  Script state %.*s  |  Age %u", i + 1,
+                static_cast<int>(state.size()), state.data(), script.age);
+        }
+        for (const auto& resource : script.resources) {
+            const auto name = script_name(resource.name);
+            if (!name.empty()) {
+                ImGui::Text("  %.*s  %d", static_cast<int>(name.size()), name.data(), resource.value);
+            }
         }
     }
     return focused;

@@ -104,7 +104,7 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | 0.0.010 | Foundation release | Tentative target |
 | 03 | [Expanded combat](docs/combat.md) | Implemented on `dev` |
 | 04 | [Input commands, combos and cancels](docs/combat.md#commands-and-cancels) | Implemented on `dev` |
-| 05 | Lua scripting | Planned |
+| 05 | [Optional Lua gameplay scripting](docs/scripting.md) | Implemented on `dev` |
 | 06 | [Studio refresh](docs/design/phase-06-studio-refresh.md) | Planned |
 | 07 | Advanced character tools | Planned |
 | 08A–08C | Game creation suite, cinematic runtime and Cutscene Editor | Planned |

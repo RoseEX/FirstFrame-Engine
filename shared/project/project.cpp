@@ -93,7 +93,7 @@ Json read_document(const fs::path& path) {
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
     if (!schema.is_number_integer() ||
-        (schema != 1 && schema != 2 && schema != 3 && schema != 4 && schema != project_schema_version)) {
+        (schema != 1 && schema != 2 && schema != 3 && schema != 4 && schema != 5 && schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
     Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}, {}};
@@ -270,6 +270,13 @@ void save_project(const fs::path& manifest, const Project& project) {
                 if (combat.at("attacks").at(std::string(action)).contains("cancelRoutes")) {
                     throw std::runtime_error("A legacy attack already uses the reserved cancel routes field.");
                 }
+            }
+        }
+    }
+    if (document["schemaVersion"] < 6) {
+        for (const auto& character : previous) {
+            if (character.contains("script")) {
+                throw std::runtime_error("A legacy character already uses the reserved script field.");
             }
         }
     }

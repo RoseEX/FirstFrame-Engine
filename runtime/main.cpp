@@ -137,7 +137,12 @@ int main(int argc, char** argv) {
             previous = now;
             if (session) {
                 for (unsigned i = 0; i < ticks; ++i) {
-                    session->match.step(input.take());
+                    const auto events = session->match.step(input.take());
+                    for (const auto& event : events.entries()) {
+                        if (event.kind == EventKind::ScriptFault) {
+                            std::cerr << "P" << event.actor << " script disabled. " << event.marker << '\n';
+                        }
+                    }
                 }
             }
 
