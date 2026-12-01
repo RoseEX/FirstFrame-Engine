@@ -51,7 +51,7 @@ if(FIRSTFRAME_BUILD_DESKTOP)
     FetchContent_MakeAvailable(SDL3 imgui)
 
     add_library(firstframe_desktop STATIC engine/platform/desktop.cpp engine/platform/local_input.cpp
-        engine/platform/sprites.cpp engine/platform/match_view.cpp)
+        engine/platform/sprites.cpp engine/platform/match_view.cpp engine/platform/match_audio.cpp)
     target_link_libraries(firstframe_desktop PUBLIC firstframe_project SDL3::SDL3)
 
     add_library(firstframe_imgui STATIC
@@ -71,10 +71,20 @@ if(FIRSTFRAME_BUILD_DESKTOP)
     target_link_libraries(FirstFrameStudio PRIVATE firstframe_desktop firstframe_imgui firstframe_project)
     add_executable(FirstFrameRuntime runtime/main.cpp)
     target_link_libraries(FirstFrameRuntime PRIVATE firstframe_desktop)
+    add_dependencies(FirstFrameStudio FirstFrameRuntime)
     if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         # GNU ld would otherwise embed a different PE timestamp on every link.
         foreach(app FirstFrameStudio FirstFrameRuntime)
             target_link_options(${app} PRIVATE "$<$<CONFIG:Release>:LINKER:--no-insert-timestamp>")
+        endforeach()
+        get_filename_component(firstframe_compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        foreach(dependency libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)
+            if(EXISTS "${firstframe_compiler_bin}/${dependency}")
+                add_custom_command(TARGET FirstFrameRuntime POST_BUILD
+                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                        "${firstframe_compiler_bin}/${dependency}" "$<TARGET_FILE_DIR:FirstFrameRuntime>"
+                    VERBATIM)
+            endif()
         endforeach()
     endif()
 
@@ -85,6 +95,9 @@ if(FIRSTFRAME_BUILD_DESKTOP)
         add_test(NAME runtime_single_character_selection COMMAND "${CMAKE_COMMAND}"
             "-DRUNTIME=$<TARGET_FILE:FirstFrameRuntime>" "-DDEMO=${FIRSTFRAME_DEMO_PROJECT}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/runtime-selection" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_selection.cmake")
+        add_test(NAME runtime_exported_game COMMAND "${CMAKE_COMMAND}"
+            "-DSTUDIO=$<TARGET_FILE:FirstFrameStudio>" "-DRUNTIME_NAME=$<TARGET_FILE_NAME:FirstFrameRuntime>"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/runtime-export" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_export.cmake")
     endif()
 endif()
 

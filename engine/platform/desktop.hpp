@@ -1,11 +1,14 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <filesystem>
 #include <string>
 
 namespace firstframe {
+std::filesystem::path bundled_runtime();
+
 class Desktop {
 public:
-    Desktop(const std::string& title, bool hidden);
+    Desktop(const std::string& title, bool hidden, int width = 1100, int height = 720);
     ~Desktop();
     Desktop(const Desktop&) = delete;
     Desktop& operator=(const Desktop&) = delete;

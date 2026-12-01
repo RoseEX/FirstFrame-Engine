@@ -71,3 +71,16 @@ end
 ```
 
 Use the stable IDs displayed by the authoring tools. `ff.held(id)` and `ff.pressed(id)` read custom actions. `ff.attack(id, damage, hitstun, knockback)` requests a move by ID and requires the attack capability. `ff.move(id)` requests an authored movement ability on the tick event. `ff.character_state` and `ff.ability` expose the current IDs. `ff.change_state(id)` changes an authored state, while `ff.resource(id)` and `ff.set_resource(id, value)` access authored resources. For a movement activation callback, handle `ff.event == "movement"` and read `ff.ability`.
+
+## Configure and export a game
+
+1. Open **Project Settings → Display**. The project defaults to a 1920 × 1080 render target, a 1280 × 720 startup window, and a 16:9 aspect ratio. Choose a lower preset such as 320 × 180 or 640 × 360 for pixel art, or enter custom dimensions. The logical coordinate height is 540 units and the aspect ratio sets its width. Set the internal dimensions to the same aspect as the logical canvas for consistent pixel density.
+2. Choose **Fit** for letterboxing, **Integer** for whole-number scaling with Fit when the window is too small, **Stretch** to fill the window at its aspect ratio, or **Fill** to cover the window and crop the edges. **Pixel-art filtering** defaults to nearest neighbour and controls character sprites and scaling from the render target. **Stage art filtering** defaults to linear and controls stage background and foreground images. Enable **Start fullscreen** or use **F11** during play.
+3. Use **Game rules** for round time and required wins. The simulation runs at a fixed 60 ticks per second by default. Change the project rate before tuning moves. Movement, animation, and input windows are authored in ticks, so changing the rate changes their duration in seconds. Round timers keep their configured duration in seconds. Snapshots require a matching simulation rate.
+4. Open **Stages** to set boundaries, player spawns, camera limits, zoom, vertical offset and parallax. Import a background or ground foreground as a PNG, pick a clear color, and assign a WAV for looping stage music. The stage map shows placement and camera limits. Use **Preview gameplay camera** to see how the scene will frame the starting positions.
+5. In **Menus and HUD**, enable the selection menu, edit the game title and button labels, set the menu colors, and choose which HUD elements and hit sparks to show. The current Runtime font supports ASCII. Use **Character and stage selection** to limit the playable roster and stages. Use **Audio** to import WAV sounds for hits and blocks and set music and sound volumes. Restart Local Match to preview updated audio or round settings.
+6. Save the project. Open **Export**, enter the path of a new folder inside an existing directory, and choose **Export playable folder**. The new folder includes Runtime, the saved project, and the project's referenced PNG and WAV assets. Run the program inside that folder to open the game.
+
+Use the arrow keys or a gamepad D-pad in the selection menu. Confirm and advance between rounds with **Enter** or the gamepad's south button. **F3** returns to the selection menu when the project enables it.
+
+To package a saved project from a terminal, run `FirstFrameStudio --export-game PROJECT.ffproject DESTINATION`.

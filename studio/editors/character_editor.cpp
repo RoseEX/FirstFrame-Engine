@@ -179,10 +179,16 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
     const bool was_focused = preview_focused_;
     preview_focused_ = false;
     animation_active_ = false;
+    bool local_match_open = false;
     selected_ = project.characters.empty() ? 0 : std::min(selected_, project.characters.size() - 1);
-    if (ImGui::BeginTabBar("Character tools")) {
+    const auto tabs = ImGuiTabBarFlags_TabListPopupButton | ImGuiTabBarFlags_FittingPolicyScroll;
+    if (ImGui::BeginTabBar("Character tools", tabs)) {
         if (ImGui::BeginTabItem("Characters")) {
             draw_character(project);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Project Settings")) {
+            combat_.settings(project, manifest);
             ImGui::EndTabItem();
         }
         if (!project.characters.empty() && ImGui::BeginTabItem("Animation",
@@ -225,6 +231,7 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
         open_stages_ = false;
         if (!project.characters.empty() && ImGui::BeginTabItem("Local Match", nullptr,
                 play_requested_ ? ImGuiTabItemFlags_SetSelected : 0)) {
+            local_match_open = true;
             if (play_requested_) ImGui::SetWindowFocus();
             preview_focused_ = combat_.playtest(project, manifest, ticks, window_focused_, input_, rules_, play_requested_);
             play_requested_ = false;
@@ -241,6 +248,7 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
         }
         ImGui::EndTabBar();
     }
+    if (!local_match_open) combat_.pause_audio();
     if (was_focused && !preview_focused_) {
         input_.clear();
     }
@@ -681,7 +689,7 @@ void CharacterEditor::draw_frame_canvas(AnimationFrame& frame, const SpriteAppea
 void CharacterEditor::draw_movement(const Project& project, const std::filesystem::path& manifest, unsigned ticks) {
     ImGui::Text("Player 1: %s", project.characters[selected_].name.c_str());
     pick_character("Player 2", project.characters, dummy_);
-    if (ImGui::Button("Start / reset preview")) {
+    if (ImGui::Button("Start / reset preview") || (match_ && match_->tick_rate() != project.game.tick_rate)) {
         auto characters = std::array{project.characters[selected_], project.characters[dummy_]};
         for (auto& character : characters) {
             character.script.enabled = false;
@@ -689,7 +697,7 @@ void CharacterEditor::draw_movement(const Project& project, const std::filesyste
                 attack.enabled = false;
             }
         }
-        match_.emplace(std::move(characters), rules_, 1, Stage{}, project.actions);
+        match_.emplace(std::move(characters), rules_, 1, Stage{}, project.actions, project.game.tick_rate);
         input_.configure(project.actions);
         match_paused_ = false;
         last_marker_.clear();
@@ -794,7 +802,8 @@ void CharacterEditor::draw_actions(Project& project) {
     for (auto action = actions.begin(); action != actions.end();) {
         ImGui::PushID(action->id.c_str());
         bool remove = false;
-        if (ImGui::CollapsingHeader((action->name + "##Action").c_str())) {
+        const auto label = action->name.substr(0, action->name.find("##")) + "###Action";
+        if (ImGui::CollapsingHeader(label.c_str())) {
             ImGui::InputText("Name", &action->name);
             ImGui::InputText("P1 default key", &action->keys[0]);
             ImGui::InputText("P2 default key", &action->keys[1]);

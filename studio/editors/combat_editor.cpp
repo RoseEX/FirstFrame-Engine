@@ -1,4 +1,5 @@
 #include "editors/combat_editor.hpp"
+#include "platform/desktop.hpp"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -38,6 +39,14 @@ bool select_item(const char* label, const std::vector<Item>& items, std::size_t&
 void integer(const char* label, int& value, int lower, int upper) {
     if (ImGui::InputInt(label, &value, 1, 10)) {
         value = std::clamp(value, lower, upper);
+    }
+}
+
+void edit_color(const char* label, std::array<std::uint8_t, 3>& color) {
+    float channels[]{color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f};
+    if (ImGui::ColorEdit3(label, channels)) {
+        for (std::size_t i = 0; i < color.size(); ++i)
+            color[i] = static_cast<std::uint8_t>(std::clamp(channels[i], 0.0f, 1.0f) * 255 + 0.5f);
     }
 }
 
@@ -188,10 +197,14 @@ std::string event_message(const MatchEvent& event) {
 
 void CombatEditor::reset() {
     view_.clear_assets();
-    match_.reset();
+    invalidate_match();
     attack_ = command_ = stage_edit_ = stage_play_ = 0;
     players_ = {0, 1};
     background_source_.clear();
+    foreground_source_.clear();
+    audio_source_.clear();
+    destination_.clear();
+    export_status_.clear();
     diagnostic_.clear();
     event_.clear();
     command_event_.clear();
@@ -201,6 +214,7 @@ void CombatEditor::reset() {
     matrix_state_.clear();
     gameplay_selection_ = {};
     pause_ = false;
+    camera_preview_ = false;
 }
 
 void CombatEditor::attacks(Character& character) {
@@ -711,6 +725,142 @@ void CombatEditor::scripts(Character& character) {
     }
 }
 
+void CombatEditor::audio_asset(const char* label, std::string& asset, const std::filesystem::path& manifest) {
+    ImGui::PushID(label);
+    ImGui::Text("%s: %s", label, asset.empty() ? "(none)" : asset.c_str());
+    if (ImGui::Button("Import WAV") && !audio_source_.empty()) {
+        try {
+            const auto source = path_from_utf8(audio_source_);
+            if (std::filesystem::file_size(source) > 64 * 1024 * 1024)
+                throw std::runtime_error("Choose a WAV of at most 64 MiB.");
+            SDL_AudioSpec format{};
+            std::uint8_t* sample = nullptr;
+            std::uint32_t length = 0;
+            if (!SDL_LoadWAV(audio_source_.c_str(), &format, &sample, &length))
+                throw std::runtime_error(SDL_GetError());
+            SDL_free(sample);
+            if (!length) throw std::runtime_error("Choose a WAV with audio samples.");
+            asset = import_sound(manifest, source);
+            diagnostic_.clear();
+        } catch (const std::exception& failure) {
+            diagnostic_ = failure.what();
+        }
+    }
+    if (!asset.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Clear")) asset.clear();
+    }
+    ImGui::PopID();
+}
+
+void CombatEditor::settings(Project& project, const std::filesystem::path& manifest) {
+    auto& game = project.game;
+    auto& display = game.display;
+    if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
+        constexpr std::array presets{std::array{320, 180}, std::array{640, 360}, std::array{960, 540}, std::array{1920, 1080}};
+        if (ImGui::BeginCombo("Internal resolution presets", "Choose a resolution")) {
+            for (const auto& size : presets) {
+                const auto label = std::to_string(size[0]) + " x " + std::to_string(size[1]);
+                if (ImGui::Selectable(label.c_str(), display.render_width == size[0] && display.render_height == size[1])) {
+                    display.render_width = size[0];
+                    display.render_height = size[1];
+                }
+            }
+            ImGui::EndCombo();
+        }
+        integer("Internal width", display.render_width, 160, 4096);
+        integer("Internal height", display.render_height, 90, 4096);
+        integer("Startup window width", display.window_width, 160, 4096);
+        integer("Startup window height", display.window_height, 90, 4096);
+        int aspect[]{display.aspect_width, display.aspect_height};
+        if (ImGui::InputInt2("Aspect width / height", aspect)) {
+            display.aspect_width = std::clamp(aspect[0], 1, 64);
+            display.aspect_height = std::clamp(aspect[1], 1, 64);
+        }
+        ImGui::Text("Logical coordinates %d x %d. Supported aspect range is 1:1 to 3:1.",
+            display.logical_width(), MatchView::height);
+        choice("Pixel-art filtering", display.pixel_filter, filter_names);
+        choice("Stage art filtering", display.art_filter, filter_names);
+        choice("Resolution scaling", display.scaling, scaling_names);
+        ImGui::Checkbox("Start fullscreen", &display.fullscreen);
+    }
+    if (ImGui::CollapsingHeader("Game rules", ImGuiTreeNodeFlags_DefaultOpen)) {
+        int rate = static_cast<int>(game.tick_rate);
+        integer("Fixed simulation ticks per second", rate, 15, 240);
+        game.tick_rate = static_cast<unsigned>(rate);
+        integer("Round duration (-1 = stage, 0 = untimed)", game.round_seconds, -1, 999);
+        integer("Rounds to win", game.rounds_to_win, 1, 9);
+    }
+    if (ImGui::CollapsingHeader("Menus and HUD")) {
+        ImGui::Checkbox("Launch into selection menu", &game.show_menu);
+        ImGui::InputText("Game title", &game.title);
+        ImGui::InputText("Start button label", &game.start_label);
+        ImGui::InputText("Exit button label", &game.quit_label);
+        ImGui::Checkbox("Show match HUD", &game.show_hud);
+        ImGui::Checkbox("Show stage name", &game.show_stage);
+        ImGui::Checkbox("Show controls hints", &game.show_hints);
+        ImGui::Checkbox("Show hit and block sparks", &game.hit_effects);
+        edit_color("Menu background", game.menu_background);
+        edit_color("Menu selection highlight", game.menu_accent);
+        const auto color = [](const auto& rgb) { return ImVec4{rgb[0] / 255.f, rgb[1] / 255.f, rgb[2] / 255.f, 1}; };
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, color(game.menu_background));
+        if (ImGui::BeginChild("Menu preview", {0, 96}, ImGuiChildFlags_Borders)) {
+            ImGui::TextUnformatted(game.title.empty() ? project.name.c_str() : game.title.c_str());
+            ImGui::TextColored(color(game.menu_accent), "> %s", game.start_label.c_str());
+            ImGui::Text("  %s", game.quit_label.c_str());
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
+    const auto select = [](const char* label, const auto& definitions, std::vector<std::string>& ids) {
+        ImGui::SeparatorText(label);
+        ImGui::PushID(label);
+        if (!ids.empty() && ImGui::Button("Include all")) ids.clear();
+        for (const auto& entry : definitions) {
+            bool included = ids.empty() || std::ranges::find(ids, entry.id) != ids.end();
+            ImGui::PushID(entry.id.c_str());
+            ImGui::BeginDisabled(included && (ids.empty() ? definitions.size() : ids.size()) == 1);
+            if (ImGui::Checkbox("##Included", &included)) {
+                if (ids.empty()) for (const auto& item : definitions) ids.push_back(item.id);
+                if (included) ids.push_back(entry.id);
+                else std::erase(ids, entry.id);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::TextUnformatted(entry.name.c_str());
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+    };
+    if (ImGui::CollapsingHeader("Character and stage selection")) {
+        select("Playable characters", project.characters, game.roster);
+        select("Playable stages", project.stages, game.stages);
+    }
+    if (ImGui::CollapsingHeader("Audio")) {
+        ImGui::SliderInt("Stage music volume", &game.music_volume, 0, 100, "%d%%");
+        ImGui::SliderInt("Combat sound volume", &game.effects_volume, 0, 100, "%d%%");
+        ImGui::InputText("WAV source path", &audio_source_);
+        audio_asset("Hit sound", game.hit_sound, manifest);
+        audio_asset("Block sound", game.block_sound, manifest);
+        if (!diagnostic_.empty()) ImGui::TextWrapped("%s", diagnostic_.c_str());
+    }
+    if (ImGui::CollapsingHeader("Export")) {
+        ImGui::InputText("New export folder", &destination_);
+        ImGui::BeginDisabled(destination_.empty());
+        if (ImGui::Button("Export playable folder")) {
+            try {
+                if (load_project(manifest) != project) throw std::runtime_error("Save the project before exporting.");
+                export_game(manifest, bundled_runtime(), path_from_utf8(destination_));
+                export_status_ = "Playable folder exported.";
+            } catch (const std::exception& failure) {
+                export_status_ = failure.what();
+            }
+        }
+        ImGui::EndDisabled();
+        if (!export_status_.empty()) ImGui::TextWrapped("%s", export_status_.c_str());
+    }
+}
+
 void CombatEditor::stages(Project& project, const std::filesystem::path& manifest) {
     if (ImGui::Button("New stage") && project.stages.size() < 128) {
         Stage stage;
@@ -723,6 +873,13 @@ void CombatEditor::stages(Project& project, const std::filesystem::path& manifes
         return;
     }
     select_item("Stage", project.stages, stage_edit_);
+    if (project.stages.size() < 128 && ImGui::Button("Duplicate stage")) {
+        auto copy = project.stages[stage_edit_];
+        copy.id = new_object_id();
+        copy.name += " copy";
+        project.stages.push_back(std::move(copy));
+        stage_edit_ = project.stages.size() - 1;
+    }
     auto& stage = project.stages[stage_edit_];
     ImGui::InputText("Stage name", &stage.name);
     integer("Left boundary", stage.left, -4096, stage.right - 256);
@@ -739,42 +896,61 @@ void CombatEditor::stages(Project& project, const std::filesystem::path& manifes
     integer("Player 1 spawn", stage.spawn[0], lower, upper);
     integer("Player 2 spawn", stage.spawn[1], lower, upper);
     integer("Round seconds (0 = untimed)", stage.round_seconds, 0, 999);
-    ImGui::InputText("Background PNG path", &background_source_);
-    if (ImGui::Button("Import background") && !background_source_.empty()) {
-        try {
-            const auto source = path_from_utf8(background_source_);
-            if (!std::filesystem::is_regular_file(source)) {
-                throw std::runtime_error("Choose an existing PNG file.");
+    ImGui::SeparatorText("Camera and presentation");
+    ImGui::SliderInt("Camera zoom", &stage.camera_zoom, 25, 300, "%d%%");
+    ImGui::SliderInt("Vertical camera offset", &stage.camera_offset, -240, 240);
+    ImGui::SliderInt("Background parallax", &stage.parallax, 0, 200, "%d%%");
+    edit_color("Clear color", stage.clear_color);
+    const auto visual_asset = [&](const char* label, std::string& path, std::string& asset) {
+        ImGui::PushID(label);
+        ImGui::InputText(label, &path);
+        if (ImGui::Button("Import PNG") && !path.empty()) {
+            try {
+                const auto source = path_from_utf8(path);
+                if (!std::filesystem::is_regular_file(source)) {
+                    throw std::runtime_error("Choose an existing PNG file.");
+                }
+                const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
+                    SDL_LoadPNG(path.c_str()), SDL_DestroySurface);
+                if (!image) throw std::runtime_error(SDL_GetError());
+                asset = import_sprite(manifest, source);
+                diagnostic_.clear();
+            } catch (const std::exception& failure) {
+                diagnostic_ = failure.what();
             }
-            const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
-                SDL_LoadPNG(background_source_.c_str()), SDL_DestroySurface);
-            if (!image) {
-                throw std::runtime_error(SDL_GetError());
-            }
-            stage.background = import_sprite(manifest, source);
-            diagnostic_.clear();
-        } catch (const std::exception& failure) {
-            diagnostic_ = failure.what();
         }
-    }
-    if (!stage.background.empty()) {
-        ImGui::SameLine();
-        if (ImGui::Button("Clear background")) {
-            stage.background.clear();
+        if (!asset.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Clear")) asset.clear();
+            else ImGui::TextUnformatted(asset.c_str());
         }
-    }
+        ImGui::PopID();
+    };
+    visual_asset("Background PNG path", background_source_, stage.background);
+    visual_asset("Foreground PNG path", foreground_source_, stage.foreground);
+    ImGui::InputText("WAV source path", &audio_source_);
+    audio_asset("Stage music", stage.music, manifest);
     if (!diagnostic_.empty()) {
         ImGui::TextWrapped("%s", diagnostic_.c_str());
     }
-    const Match preview({Character{}, Character{}}, {}, 1, stage);
-    show(preview, manifest, true);
+    ImGui::Checkbox("Preview gameplay camera", &camera_preview_);
+    if (!camera_preview_) ImGui::TextUnformatted("Gold marks stage edges. Blue marks camera center limits.");
+    try {
+        auto presentation = project.game;
+        presentation.show_hud = false;
+        view_.configure(presentation);
+        const Match preview({Character{}, Character{}}, {}, 1, stage);
+        show(preview, manifest, !camera_preview_);
+    } catch (const std::exception& failure) {
+        ImGui::TextWrapped("%s", failure.what());
+    }
 }
 
 void CombatEditor::show(const Match& match, const std::filesystem::path& manifest, bool map) {
     auto* texture = view_.draw(match, manifest, boxes_, map);
     const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
     ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(texture)),
-        {width, width * MatchView::height / MatchView::width});
+        {width, width * MatchView::height / view_.logical_width()});
     if (!view_.diagnostic().empty()) {
         ImGui::TextWrapped("%s", view_.diagnostic().c_str());
     }
@@ -789,9 +965,12 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
     select_item("Player 1", project.characters, players_[0]);
     select_item("Player 2", project.characters, players_[1]);
     select_item("Stage", project.stages, stage_play_);
-    if (ImGui::Button(match_ ? "Restart match" : "Start local match") || restart) {
+    if (ImGui::Button(match_ ? "Restart match" : "Start local match") || restart ||
+        (match_ && match_->tick_rate() != project.game.tick_rate)) {
         match_.emplace(std::array{project.characters[players_[0]], project.characters[players_[1]]},
-            rules, 1, project.stages[stage_play_], project.actions);
+            rules, 1, project.game.match_stage(project.stages[stage_play_]), project.actions, project.game.tick_rate);
+        audio_.configure(manifest, project.game, match_->stage());
+        view_.reset_effects();
         input.configure(project.actions);
         pause_ = false;
         event_.clear();
@@ -804,7 +983,7 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
     }
     ImGui::SameLine();
     if (ImGui::Button("Stop match")) {
-        match_.reset();
+        invalidate_match();
         return false;
     }
     ImGui::SameLine();
@@ -819,8 +998,17 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
 
     const bool focused = window_focused && ImGui::IsWindowFocused() && !ImGui::GetIO().WantTextInput;
     const unsigned steps = step ? 1u : (pause_ || !focused ? 0u : ticks);
+    audio_.pause(!focused || pause_);
+    try {
+        view_.configure(project.game);
+    } catch (const std::exception& failure) {
+        ImGui::TextWrapped("%s", failure.what());
+        return false;
+    }
     for (unsigned i = 0; i < steps; ++i) {
         const auto events = match_->step(input.take());
+        audio_.events(events.entries());
+        view_.advance_effects(events.entries());
         for (const auto& entry : events.entries()) {
             auto message = event_message(entry);
             if (entry.kind == EventKind::CommandMatched) {
@@ -832,6 +1020,8 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
             }
         }
     }
+    audio_.pump();
+    if (!audio_.diagnostic().empty()) ImGui::TextWrapped("%s", audio_.diagnostic().c_str());
     show(*match_, manifest);
     if (boxes_) {
         for (std::size_t i = 0; i < match_->state().fighters.size(); ++i) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "platform/local_input.hpp"
 #include "platform/match_view.hpp"
+#include "platform/match_audio.hpp"
 #include "project/project.hpp"
 
 namespace firstframe {
@@ -15,15 +16,19 @@ public:
     void gameplay(Character& character, const InputLayout& layout);
     void scripts(Character& character);
     void stages(Project& project, const std::filesystem::path& manifest);
+    void settings(Project& project, const std::filesystem::path& manifest);
     void select_stage(std::size_t stage) { stage_edit_ = stage_play_ = stage; }
-    void invalidate_match() { match_.reset(); }
+    void invalidate_match() { match_.reset(); audio_.clear(); }
+    void pause_audio() { audio_.pause(true); }
     bool take_attack_editor_request();
     bool playtest(const Project& project, const std::filesystem::path& manifest, unsigned ticks,
         bool window_focused, LocalInput& input, InputRules rules, bool restart);
 
 private:
     void show(const Match& match, const std::filesystem::path& manifest, bool map = false);
+    void audio_asset(const char* label, std::string& asset, const std::filesystem::path& manifest);
     MatchView view_;
+    MatchAudio audio_;
     std::optional<Match> match_;
     std::size_t attack_ = 0, command_ = 0, stage_edit_ = 0, stage_play_ = 0;
     AttackContext matrix_context_ = AttackContext::Standing;
@@ -31,8 +36,9 @@ private:
     std::array<std::size_t, 4> gameplay_selection_{};
     bool open_attack_editor_ = false;
     std::array<std::size_t, 2> players_{0, 1};
-    std::string background_source_, diagnostic_, event_, command_event_, cancel_event_;
+    std::string background_source_, foreground_source_, audio_source_, destination_;
+    std::string diagnostic_, export_status_, event_, command_event_, cancel_event_;
     std::string script_character_, script_diagnostic_;
-    bool pause_ = false, boxes_ = true, command_debug_ = true;
+    bool pause_ = false, boxes_ = true, command_debug_ = true, camera_preview_ = false;
 };
 }

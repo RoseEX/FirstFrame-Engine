@@ -774,7 +774,7 @@ Json write_characters(const std::vector<Character>& characters, const Json& prev
     return result;
 }
 
-std::vector<Stage> read_stages(const Json& definitions) {
+std::vector<Stage> read_stages(const Json& definitions, bool extended) {
     check_array(definitions, 128);
     std::vector<Stage> stages;
     std::set<std::string> ids;
@@ -792,6 +792,18 @@ std::vector<Stage> read_stages(const Json& definitions) {
         stage.camera_left = integer(data.at("cameraLeft"), stage.left, stage.right);
         stage.camera_right = integer(data.at("cameraRight"), stage.camera_left, stage.right);
         stage.round_seconds = integer(data.at("roundSeconds"), 0, 999);
+        if (extended) {
+            const auto view = data.value("presentation", Json::object());
+            stage.camera_zoom = setting(view, "zoom", 100, 25, 300);
+            stage.camera_offset = setting(view, "offset", 0, -240, 240);
+            stage.parallax = setting(view, "parallax", 100, 0, 200);
+            stage.foreground = string_field(view.value("foreground", Json("")), 8192, false);
+            stage.music = string_field(view.value("music", Json("")), 8192, false);
+            const auto clear = view.value("clearColor", Json::array({22, 32, 50}));
+            if (!clear.is_array() || clear.size() != 3) throw std::runtime_error("Stage clear color needs three components.");
+            const auto channel = [&](std::size_t i) { return static_cast<std::uint8_t>(integer(clear[i], 0, 255)); };
+            stage.clear_color = {channel(0), channel(1), channel(2)};
+        }
         const auto& spawn = data.at("spawn");
         check_array(spawn, 2);
         if (spawn.size() != 2) {
@@ -813,6 +825,15 @@ Json write_stages(const std::vector<Stage>& stages, const Json& previous) {
         data.update(Json{{"id", stage.id}, {"name", stage.name}, {"background", stage.background},
             {"left", stage.left}, {"right", stage.right}, {"ground", stage.ground}, {"spawn", stage.spawn},
             {"cameraLeft", stage.camera_left}, {"cameraRight", stage.camera_right}, {"roundSeconds", stage.round_seconds}});
+        const Stage defaults;
+        if (stage.camera_zoom != defaults.camera_zoom || stage.camera_offset || stage.parallax != defaults.parallax ||
+            stage.clear_color != defaults.clear_color || !stage.foreground.empty() || !stage.music.empty() ||
+            data.contains("presentation")) {
+            auto view = data.value("presentation", Json::object());
+            view.update(Json{{"zoom", stage.camera_zoom}, {"offset", stage.camera_offset}, {"parallax", stage.parallax},
+                {"foreground", stage.foreground}, {"music", stage.music}, {"clearColor", stage.clear_color}});
+            data["presentation"] = std::move(view);
+        }
         result.push_back(std::move(data));
     }
     return result;

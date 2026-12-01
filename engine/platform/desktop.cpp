@@ -1,8 +1,19 @@
 #include "platform/desktop.hpp"
+#include "project/project.hpp"
 #include <stdexcept>
 
 namespace firstframe {
-Desktop::Desktop(const std::string& title, bool hidden) {
+std::filesystem::path bundled_runtime() {
+    const auto* base = SDL_GetBasePath();
+    if (!base) throw std::runtime_error(SDL_GetError());
+#ifdef _WIN32
+    return path_from_utf8(base) / "FirstFrameRuntime.exe";
+#else
+    return path_from_utf8(base) / "FirstFrameRuntime";
+#endif
+}
+
+Desktop::Desktop(const std::string& title, bool hidden, int width, int height) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         throw std::runtime_error(SDL_GetError());
     }
@@ -10,7 +21,7 @@ Desktop::Desktop(const std::string& title, bool hidden) {
     if (hidden) {
         flags |= SDL_WINDOW_HIDDEN;
     }
-    if (!SDL_CreateWindowAndRenderer(title.c_str(), 1100, 720, flags, &window_, &renderer_)) {
+    if (!SDL_CreateWindowAndRenderer(title.c_str(), width, height, flags, &window_, &renderer_)) {
         const std::string error = SDL_GetError();
         SDL_Quit();
         throw std::runtime_error(error);

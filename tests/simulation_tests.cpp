@@ -74,6 +74,37 @@ TEST_CASE("Logical input tracks edges, buffered priority and facing directions")
     CHECK(facing_horizontal(opposite, false, Opposites::Negative) == 1);
 }
 
+TEST_CASE("A custom tick rate preserves elapsed round time and identifies matching snapshots") {
+    using namespace std::chrono_literals;
+    TickClock clock;
+    CHECK(clock.advance(9ms) == 0);
+    clock.set_rate(120);
+    CHECK(clock.advance(1ms) == 0);
+    unsigned ticks = 0;
+    for (int i = 1; i < 1000; ++i) ticks += clock.advance(1ms);
+    CHECK(ticks == 120);
+    Stage stage;
+    stage.round_seconds = 1;
+    Match original(fighters(), {}, 19, stage, {}, 120);
+    Match restored(fighters(), {}, 19, stage, {}, 120);
+    Match wrong_rate(fighters(), {}, 19, stage, {}, 90);
+    Match legacy(fighters(), {}, 19, stage);
+    for (int i = 0; i < 60; ++i) {
+        original.step({});
+        legacy.step({});
+    }
+    REQUIRE(original.state().result == RoundResult::Fighting);
+    REQUIRE(legacy.state().result == RoundResult::Draw);
+    const auto checkpoint = original.snapshot();
+    REQUIRE(restored.restore(checkpoint));
+    CHECK_FALSE(wrong_rate.restore(checkpoint));
+    CHECK_FALSE(legacy.restore(checkpoint));
+    for (int i = 0; i < 60; ++i)
+        CHECK(std::ranges::equal(original.step({}).entries(), restored.step({}).entries()));
+    CHECK(original.state().result == RoundResult::Draw);
+    CHECK(original.snapshot() == restored.snapshot());
+}
+
 TEST_CASE("Counted movement covers walking, crouch, jump, fall and landing") {
     auto characters = fighters();
     characters[0].movement.forward = Fixed::pixels(6);

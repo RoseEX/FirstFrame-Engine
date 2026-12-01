@@ -74,7 +74,7 @@ TEST_CASE_METHOD(ProjectFixture, "Failed operations preserve the existing projec
 
 TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected") {
     auto project = create_project(manifest, "Original");
-    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":8})",
+    for (const std::string_view invalid : {"{bad", R"({"schemaVersion":9})",
               R"({"schemaVersion":1.0})", R"({"schemaVersion":1,"id":5,"name":"Bad"})"}) {
         std::ofstream(manifest, std::ios::binary) << invalid;
         CHECK_THROWS(load_project(manifest));
@@ -85,6 +85,81 @@ TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected"
 
 TEST_CASE("The build exposes its FirstFrame version") {
     CHECK(version() == std::string_view{FIRSTFRAME_EXPECTED_VERSION});
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Game settings migrate, round-trip and protect unknown presentation fields") {
+    auto project = create_project(manifest, "Game settings");
+    auto document = read();
+    const std::string version_field = "\"schemaVersion\": 8";
+    REQUIRE(document.find(version_field) != document.npos);
+    document.replace(document.find(version_field), version_field.size(), "\"schemaVersion\": 7");
+    std::ofstream(manifest) << document;
+    REQUIRE(load_project(manifest).game == GameSettings{});
+    CHECK(project.game.display.logical_width() == 960);
+    project.characters.emplace_back().id = new_object_id();
+    auto& stage = project.stages.emplace_back();
+    stage.id = new_object_id();
+    stage.camera_zoom = 145;
+    stage.parallax = 60;
+    stage.foreground = "assets/foreground.png";
+    stage.music = "assets/opening.wav";
+    project.game.display = {640, 480, 960, 720, 4, 3, TextureFilter::Linear,
+        TextureFilter::Nearest, DisplayScaling::Integer, true};
+    project.game.tick_rate = 120;
+    project.game.rounds_to_win = 2;
+    project.game.show_menu = true;
+    project.game.menu_accent = {140, 180, 90};
+    project.game.roster = {project.characters[0].id};
+    project.game.stages = {stage.id};
+    project.game.hit_sound = "assets/hit.wav";
+    save_project(manifest, project);
+    CHECK(project.game.display.logical_width() == 720);
+    CHECK(load_project(manifest) == project);
+    document = read();
+    const auto display = document.find('{', document.find("\"display\""));
+    REQUIRE(display != document.npos);
+    document.insert(display + 1, R"("futureDisplayField":true,)");
+    std::ofstream(manifest) << document;
+    project.game.show_menu = false;
+    save_project(manifest, project);
+    CHECK(load_project(manifest) == project);
+    const auto saved = read();
+    CHECK(saved.find("futureDisplayField") != saved.npos);
+    project.game.display.aspect_width = 64;
+    CHECK_THROWS(save_project(manifest, project));
+    project.game.display.aspect_width = 4;
+    project.game.roster = {"missing"};
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == saved);
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Playable export copies the saved game and referenced assets into a new folder") {
+    auto project = create_project(manifest, "Export test");
+    auto& character = project.characters.emplace_back();
+    character.id = new_object_id();
+    auto& animation = character.animations[0].frames.emplace_back();
+    animation.id = new_object_id();
+    animation.sprite = "assets/characters/idle.png";
+    auto& stage = project.stages.emplace_back();
+    stage.id = new_object_id();
+    stage.music = "assets/stage.wav";
+    const auto runtime = root / "FirstFrameRuntime.exe";
+    std::ofstream(runtime) << "runtime binary";
+    fs::create_directories(root / "assets" / "characters");
+    std::ofstream(root / "assets/characters/idle.png") << "sprite bytes";
+    std::ofstream(root / "assets/unreferenced.png") << "unreferenced data";
+    save_project(manifest, project);
+    const auto destination = root / "Playable";
+    CHECK_THROWS(export_game(manifest, runtime, destination));
+    CHECK_FALSE(fs::exists(destination));
+    std::ofstream(root / "assets/stage.wav") << "music bytes";
+    export_game(manifest, runtime, destination);
+    CHECK(load_project(destination / "game.ffproject") == project);
+    CHECK(fs::is_regular_file(destination / runtime.filename()));
+    CHECK(fs::is_regular_file(destination / animation.sprite));
+    CHECK(fs::is_regular_file(destination / stage.music));
+    CHECK_FALSE(fs::exists(destination / "assets/unreferenced.png"));
+    CHECK_THROWS(export_game(manifest, runtime, destination));
 }
 
 TEST_CASE_METHOD(ProjectFixture, "Custom gameplay action, attack, movement and state references survive saving") {
@@ -198,7 +273,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 1 projects migrate on save with their i
     project.characters.push_back(character);
     save_project(manifest, project);
     CHECK(load_project(manifest) == project);
-    CHECK(read().find("\"schemaVersion\": 7") != std::string::npos);
+    CHECK(read().find("\"schemaVersion\": 8") != std::string::npos);
     CHECK(read().find("\"tag\": \"kept\"") != std::string::npos);
 }
 
@@ -339,7 +414,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 3 keeps original combat and upgrades ex
     save_project(manifest, modified);
     CHECK(load_project(manifest) == modified);
     const auto valid = read();
-    CHECK(valid.find("\"schemaVersion\": 7") != std::string::npos);
+    CHECK(valid.find("\"schemaVersion\": 8") != std::string::npos);
     move.projectile_speed = 0;
     CHECK_THROWS(save_project(manifest, modified));
     CHECK(read() == valid);
@@ -354,7 +429,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 4 preserves expanded combat and migrate
     project.characters.push_back(character);
     save_project(manifest, project);
     auto legacy = read();
-    constexpr std::string_view current = "\"schemaVersion\": 7";
+    constexpr std::string_view current = "\"schemaVersion\": 8";
     const auto version_position = legacy.find(current);
     REQUIRE(version_position != std::string::npos);
     legacy[version_position + current.size() - 1] = '4';
@@ -410,7 +485,7 @@ TEST_CASE_METHOD(ProjectFixture, "Schema 5 migrates to optional Lua scripts whil
     character.id = new_object_id();
     project.characters.push_back(character);
     save_project(manifest, project);
-    constexpr std::string_view current = "\"schemaVersion\": 7";
+    constexpr std::string_view current = "\"schemaVersion\": 8";
     auto legacy = read();
     const auto position = legacy.find(current);
     REQUIRE(position != std::string::npos);

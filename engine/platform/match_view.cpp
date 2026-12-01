@@ -40,8 +40,8 @@ void fill(SDL_Renderer* renderer, SDL_FRect rect, SDL_Color value) {
 }
 
 struct Camera {
-    float center, scale, ground, ground_screen;
-    float x(float value) const { return MatchView::width / 2.0f + (value - center) * scale; }
+    float center, scale, ground, ground_screen, width;
+    float x(float value) const { return width / 2.0f + (value - center) * scale; }
     float y(float value) const { return ground_screen - (value - ground) * scale; }
     SDL_FRect rect(WorldRect box) const {
         return {x(pixels(box.left)), y(pixels(box.top)), pixels(box.right - box.left) * scale,
@@ -49,21 +49,21 @@ struct Camera {
     }
 };
 
-Camera camera_for(const Match& match, bool stage_preview) {
+Camera camera_for(const Match& match, bool stage_preview, float width) {
     const auto& stage = match.stage();
     const float span = static_cast<float>(stage.right - stage.left);
     const auto& actors = match.state().fighters;
     const float middle = (stage.left + stage.right) / 2.0f;
     const auto scene = [&](float center, float scale) {
         return Camera{center, scale, static_cast<float>(stage.ground),
-            std::clamp(414.0f - stage.ground * scale, 146.0f, 480.0f)};
+            std::clamp(414.0f + stage.camera_offset - stage.ground * scale, 146.0f, 480.0f), width};
     };
     if (stage_preview) {
-        return scene(middle, 880.0f / span);
+        return scene(middle, (width - 80.0f) / span);
     }
-    const float scale = std::clamp(920.0f / span, 0.8f, 1.25f);
+    const float scale = std::clamp((width - 40.0f) / span, 0.8f, 1.25f) * stage.camera_zoom / 100.0f;
     const auto target = (pixels(actors[0].x) + pixels(actors[1].x)) / 2.0f;
-    const float half_view = MatchView::width / (scale * 2);
+    const float half_view = width / (scale * 2);
     const auto center = span > half_view * 2
         ? std::clamp(target, stage.left + half_view, stage.right - half_view) : middle;
     return scene(std::clamp(center, static_cast<float>(stage.camera_left),
@@ -85,11 +85,36 @@ const char* result_text(RoundResult result) {
 }
 }
 
-MatchView::MatchView(SDL_Renderer* renderer) : renderer_(renderer), sprites_(renderer),
-    target_(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height),
-        SDL_DestroyTexture) {
-    if (!target_) {
-        throw std::runtime_error(SDL_GetError());
+MatchView::MatchView(SDL_Renderer* renderer) : renderer_(renderer), sprites_(renderer), target_(nullptr, SDL_DestroyTexture) {
+    configure({});
+}
+
+void MatchView::configure(const GameSettings& settings) {
+    const auto& display = settings.display;
+    if (!target_ || display != settings_.display) {
+        std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture(
+            SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET,
+                display.render_width, display.render_height), SDL_DestroyTexture);
+        if (!texture) throw std::runtime_error(SDL_GetError());
+        {
+            TargetScope target(renderer_, texture.get());
+            if (!SDL_SetRenderLogicalPresentation(renderer_, display.logical_width(), height,
+                SDL_LOGICAL_PRESENTATION_STRETCH)) throw std::runtime_error(SDL_GetError());
+        }
+        SDL_SetTextureScaleMode(texture.get(),
+            display.pixel_filter == TextureFilter::Nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+        target_ = std::move(texture);
+    }
+    if (settings != settings_) hit_flash_ = {};
+    settings_ = settings;
+}
+
+void MatchView::advance_effects(std::span<const MatchEvent> events) {
+    for (auto& time : hit_flash_) time = std::max(0, time - 1);
+    for (const auto& event : events) {
+        if (event.target >= 1 && event.target <= 2 &&
+            (event.kind == EventKind::Hit || event.kind == EventKind::CounterHit || event.kind == EventKind::Blocked))
+            hit_flash_[event.target - 1] = 8;
     }
 }
 
@@ -100,13 +125,17 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
     diagnostic_.clear();
     const auto& stage = match.stage();
     const auto& state = match.state();
-    const auto camera = camera_for(match, stage_preview);
-    color(renderer_, {22, 32, 50, 255});
+    const float width = static_cast<float>(logical_width());
+    const auto camera = camera_for(match, stage_preview, width);
+    color(renderer_, {stage.clear_color[0], stage.clear_color[1], stage.clear_color[2], 255});
     SDL_RenderClear(renderer_);
     if (!stage.background.empty()) {
         try {
             auto* background = sprites_.load(path_to_utf8(sprite_path(manifest, stage.background)));
-            const SDL_FRect bounds{camera.x(static_cast<float>(stage.left)), 0,
+            SDL_SetTextureScaleMode(background, settings_.display.art_filter == TextureFilter::Nearest ?
+                SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            const auto background_x = camera.x(static_cast<float>(stage.left));
+            const SDL_FRect bounds{width / 2 + (background_x - width / 2) * stage.parallax / 100, 0,
                 (stage.right - stage.left) * camera.scale, 414};
             SDL_RenderTexture(renderer_, background, nullptr, &bounds);
         } catch (const std::exception& failure) {
@@ -123,6 +152,8 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
         if (!stage_preview && frame && !frame->sprite.empty()) {
             try {
                 auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame->sprite)));
+                SDL_SetTextureScaleMode(texture, settings_.display.pixel_filter == TextureFilter::Nearest ?
+                    SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
                 const auto source = sprite_region(*frame, *texture);
                 const auto placement = place_sprite(*frame, match.character(i).sprite_appearance,
                     source, pixels(actor.x), pixels(actor.y), actor.face_right);
@@ -149,17 +180,25 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
                 }
             }
         }
-        const float bar_x = i == 0 ? 28.0f : width - 398.0f;
+        const float bar_width = std::min(370.0f, width / 2 - 68.0f);
+        const float bar_x = i == 0 ? 28.0f : width - 28.0f - bar_width;
         const float fraction = static_cast<float>(actor.health) / match.character(i).max_health;
-        if (!stage_preview) {
-            fill(renderer_, {bar_x, 26, 370, 18}, {14, 21, 33, 255});
-            const float hp = std::clamp(fraction, 0.0f, 1.0f) * 370;
-            fill(renderer_, {i == 0 ? bar_x : bar_x + 370 - hp, 26, hp, 18}, teams[i]);
+        if (!stage_preview && settings_.hit_effects && hit_flash_[i]) {
+            const auto x = camera.x(pixels(actor.x)), y = camera.y(pixels(actor.y) + 52);
+            const float radius = 23.0f - hit_flash_[i] * 2;
+            color(renderer_, {255, 215, 106, 255});
+            SDL_RenderLine(renderer_, x - radius, y - radius, x + radius, y + radius);
+            SDL_RenderLine(renderer_, x - radius, y + radius, x + radius, y - radius);
+        }
+        if (!stage_preview && settings_.show_hud) {
+            fill(renderer_, {bar_x, 26, bar_width, 18}, {14, 21, 33, 255});
+            const float hp = std::clamp(fraction, 0.0f, 1.0f) * bar_width;
+            fill(renderer_, {i == 0 ? bar_x : bar_x + bar_width - hp, 26, hp, 18}, teams[i]);
             text_at(renderer_, bar_x, 51, match.character(i).name.substr(0, 34) + "  " + std::to_string(actor.health));
             const auto max_meter = match.character(i).meter_max;
             if (max_meter > 0) {
                 const float meter = 150.0f * actor.meter / max_meter;
-                const float meter_x = i == 0 ? bar_x : bar_x + 220;
+                const float meter_x = i == 0 ? bar_x : bar_x + bar_width - 150;
                 fill(renderer_, {meter_x, 66, 150, 6}, {14, 21, 33, 255});
                 fill(renderer_, {i == 0 ? meter_x : meter_x + 150 - meter, 66, meter, 6},
                     {255, 215, 106, 255});
@@ -182,10 +221,25 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
             }
         }
     }
+    if (!stage.foreground.empty()) {
+        try {
+            auto* foreground = sprites_.load(path_to_utf8(sprite_path(manifest, stage.foreground)));
+            SDL_SetTextureScaleMode(foreground, settings_.display.art_filter == TextureFilter::Nearest ?
+                SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            const SDL_FRect area{0, camera.ground_screen, width, height - camera.ground_screen};
+            SDL_RenderTexture(renderer_, foreground, nullptr, &area);
+        } catch (const std::exception& failure) {
+            diagnostic_ = failure.what();
+        }
+    }
 
     if (stage_preview) {
         for (auto bound : {stage.left, stage.right}) {
             fill(renderer_, {camera.x(static_cast<float>(bound)), 0, 2, camera.ground_screen}, {223, 185, 110, 255});
+        }
+        for (auto limit : {stage.camera_left, stage.camera_right}) {
+            fill(renderer_, {camera.x(static_cast<float>(limit)), 24, 2, camera.ground_screen - 48},
+                {123, 194, 240, 255});
         }
     } else {
         for (const auto& shot : state.projectiles) {
@@ -201,8 +255,8 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
         if (state.super_freeze > 0) {
             text_at(renderer_, width / 2.0f - 44, 104, "SUPER FREEZE");
         }
-        if (stage.round_seconds != 0) {
-            const auto used_seconds = state.round_ticks / simulation_hz;
+        if (stage.round_seconds != 0 && settings_.show_hud) {
+            const auto used_seconds = state.round_ticks / match.tick_rate();
             const auto timer = std::max(0, stage.round_seconds - static_cast<int>(used_seconds));
             text_at(renderer_, width / 2.0f - 10, 28, std::to_string(timer));
         }
@@ -227,7 +281,7 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
             text_at(renderer_, 28, 499, "Tick " + std::to_string(state.tick) + "  freeze " + std::to_string(state.hitstop));
         }
     }
-    text_at(renderer_, 28, 518, stage.name.substr(0, 70));
+    if (settings_.show_stage || stage_preview) text_at(renderer_, 28, 518, stage.name.substr(0, 70));
     return target_.get();
 }
 }

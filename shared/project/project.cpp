@@ -68,6 +68,17 @@ struct StagingDirectory {
     }
 };
 
+struct ExportDirectory {
+    const fs::path path;
+    explicit ExportDirectory(const fs::path& parent) : path(parent / (".firstframe-export-" + random_id())) {
+        if (!fs::create_directory(path)) throw std::runtime_error("Could not reserve a temporary export folder.");
+    }
+    ~ExportDirectory() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+};
+
 Json read_document(const fs::path& path) {
     if (!fs::is_regular_file(path)) {
         throw std::runtime_error("Choose an existing project file.");
@@ -125,11 +136,113 @@ void write_layout(Json& document, const InputLayout& layout) {
     document["inputActions"] = std::move(rows);
 }
 
+template<class Value, std::size_t N>
+Value game_choice(const Json& data, const char* field, const std::array<std::string_view, N>& names, Value fallback) {
+    const auto value = data.value(field, std::string(names.at(static_cast<std::size_t>(fallback))));
+    const auto found = std::ranges::find(names, value);
+    if (found == names.end()) throw std::runtime_error(std::string("Invalid game option: ") + field);
+    return static_cast<Value>(found - names.begin());
+}
+
+int game_integer(const Json& data, const char* field, int fallback, int low, int high) {
+    const auto value = data.value(field, Json(fallback));
+    if (!value.is_number_integer() || (value.is_number_unsigned() && value.get<std::uint64_t>() > static_cast<unsigned>(high)))
+        throw std::runtime_error(std::string("Invalid integer game option: ") + field);
+    const auto number = value.get<std::int64_t>();
+    if (number < low || number > high) throw std::runtime_error(std::string("Game option is out of range: ") + field);
+    return static_cast<int>(number);
+}
+
+GameSettings read_game(const Json& data, const Project& project) {
+    GameSettings game;
+    const auto display = data.value("display", Json::object());
+    auto& d = game.display;
+    d.render_width = game_integer(display, "renderWidth", 1920, 160, 4096);
+    d.render_height = game_integer(display, "renderHeight", 1080, 90, 4096);
+    d.window_width = game_integer(display, "windowWidth", 1280, 160, 4096);
+    d.window_height = game_integer(display, "windowHeight", 720, 90, 4096);
+    d.aspect_width = game_integer(display, "aspectWidth", 16, 1, 64);
+    d.aspect_height = game_integer(display, "aspectHeight", 9, 1, 64);
+    if (d.logical_width() < 540 || d.logical_width() > 1620)
+        throw std::runtime_error("Choose a display aspect ratio from 1:1 through 3:1.");
+    d.scaling = game_choice(display, "scaling", scaling_names, d.scaling);
+    d.pixel_filter = game_choice(display, "pixelFilter", filter_names, d.pixel_filter);
+    d.art_filter = game_choice(display, "artFilter", filter_names, d.art_filter);
+    d.fullscreen = display.value("fullscreen", false);
+    game.tick_rate = game_integer(data, "tickRate", simulation_hz, min_tick_rate, max_tick_rate);
+    game.round_seconds = game_integer(data, "roundSeconds", -1, -1, 999);
+    game.rounds_to_win = game_integer(data, "roundsToWin", 1, 1, 9);
+    const auto ui = data.value("ui", Json::object());
+    game.show_menu = ui.value("menu", false);
+    game.show_hud = ui.value("hud", true);
+    game.show_stage = ui.value("stageName", true);
+    game.show_hints = ui.value("hints", true);
+    game.hit_effects = ui.value("hitEffects", false);
+    game.title = ui.value("title", std::string{});
+    game.start_label = ui.value("startLabel", game.start_label);
+    game.quit_label = ui.value("quitLabel", game.quit_label);
+    const auto color = [&](const char* key, std::array<std::uint8_t, 3> fallback) {
+        if (!ui.contains(key)) return fallback;
+        const auto& value = ui.at(key);
+        if (!value.is_array() || value.size() != 3) throw std::runtime_error("Expected three RGB channels.");
+        const auto channel = [&](std::size_t index) {
+            return static_cast<std::uint8_t>(game_integer(Json{{"channel", value[index]}}, "channel", 0, 0, 255));
+        };
+        return std::array{channel(0), channel(1), channel(2)};
+    };
+    game.menu_background = color("menuBackground", game.menu_background);
+    game.menu_accent = color("menuAccent", game.menu_accent);
+    for (const auto& text : {game.title, game.start_label, game.quit_label})
+        if (text.size() > 80 || text.find_first_of("\r\n\t") != text.npos || text.find('\0') != text.npos)
+            throw std::runtime_error("Game UI labels must fit on one line.");
+    const auto select = [](const Json& values, const auto& definitions) {
+        const auto ids = values.get<std::vector<std::string>>();
+        std::set<std::string> seen;
+        for (const auto& id : ids) {
+            if (!seen.insert(id).second || std::ranges::none_of(definitions, [&](const auto& item) { return item.id == id; }))
+                throw std::runtime_error("A selection list contains a duplicate or missing character or stage.");
+        }
+        return ids;
+    };
+    game.roster = select(data.value("roster", Json::array()), project.characters);
+    game.stages = select(data.value("stages", Json::array()), project.stages);
+    const auto audio = data.value("audio", Json::object());
+    game.music_volume = game_integer(audio, "musicVolume", 70, 0, 100);
+    game.effects_volume = game_integer(audio, "effectsVolume", 85, 0, 100);
+    game.hit_sound = audio.value("hitSound", std::string{});
+    game.block_sound = audio.value("blockSound", std::string{});
+    return game;
+}
+
+void write_game(Json& document, const GameSettings& game) {
+    if (game == GameSettings{} && !document.contains("game")) return;
+    auto data = document.value("game", Json::object());
+    const auto& d = game.display;
+    auto display = data.value("display", Json::object());
+    display.update(Json{{"renderWidth", d.render_width}, {"renderHeight", d.render_height},
+        {"windowWidth", d.window_width}, {"windowHeight", d.window_height}, {"aspectWidth", d.aspect_width},
+        {"aspectHeight", d.aspect_height}, {"scaling", scaling_names.at(static_cast<std::size_t>(d.scaling))},
+        {"pixelFilter", filter_names.at(static_cast<std::size_t>(d.pixel_filter))},
+        {"artFilter", filter_names.at(static_cast<std::size_t>(d.art_filter))}, {"fullscreen", d.fullscreen}});
+    auto ui = data.value("ui", Json::object());
+    ui.update(Json{{"menu", game.show_menu}, {"hud", game.show_hud}, {"stageName", game.show_stage},
+        {"hints", game.show_hints}, {"hitEffects", game.hit_effects}, {"title", game.title},
+        {"startLabel", game.start_label}, {"quitLabel", game.quit_label}, {"menuBackground", game.menu_background},
+        {"menuAccent", game.menu_accent}});
+    auto audio = data.value("audio", Json::object());
+    audio.update(Json{{"musicVolume", game.music_volume}, {"effectsVolume", game.effects_volume},
+        {"hitSound", game.hit_sound}, {"blockSound", game.block_sound}});
+    data.update(Json{{"display", display}, {"ui", ui}, {"audio", audio}, {"tickRate", game.tick_rate},
+        {"roundSeconds", game.round_seconds}, {"roundsToWin", game.rounds_to_win},
+        {"roster", game.roster}, {"stages", game.stages}});
+    document["game"] = std::move(data);
+}
+
 Project decode(const Json& document) {
     const auto& schema = document.at("schemaVersion");
     if (!schema.is_number_integer() ||
         (schema != 1 && schema != 2 && schema != 3 && schema != 4 && schema != 5 && schema != 6 &&
-            schema != project_schema_version)) {
+            schema != 7 && schema != project_schema_version)) {
         throw std::runtime_error("This project schema version is unsupported.");
     }
     Project project{document.at("id").get<std::string>(), document.at("name").get<std::string>(), {}, {}};
@@ -137,7 +250,7 @@ Project decode(const Json& document) {
         project.characters = read_characters(document.at("characterDefinitions"), schema.get<int>());
     }
     if (schema >= 3) {
-        project.stages = read_stages(document.at("stageDefinitions"));
+        project.stages = read_stages(document.at("stageDefinitions"), schema >= 8);
     }
     if (schema >= 7) {
         project.actions = read_layout(document.value("inputActions", Json::array()));
@@ -155,6 +268,7 @@ Project decode(const Json& document) {
                     throw std::runtime_error("A state transition references a missing input action.");
         }
     }
+    if (schema >= 8) project.game = read_game(document.value("game", Json::object()), project);
     validate(project);
     return project;
 }
@@ -216,12 +330,12 @@ std::string path_to_utf8(const fs::path& path) {
     return {value.begin(), value.end()};
 }
 
-fs::path sprite_path(const fs::path& manifest, const std::string& relative) {
+static fs::path asset_path(const fs::path& manifest, const std::string& relative, const char* extension) {
     const auto path = path_from_utf8(relative);
     if (!relative.starts_with("assets/") || relative.find_first_of("\\:*?<>|\r\n\t") != std::string::npos ||
         relative.find('\0') != std::string::npos ||
-        path.has_root_path() || path.extension() != ".png") {
-        throw std::runtime_error("Sprite paths must reference a project PNG under assets/.");
+        path.has_root_path() || path.extension() != extension) {
+        throw std::runtime_error("Asset path must reference a project file of the expected type under assets/.");
     }
     auto target = fs::absolute(manifest).lexically_normal().parent_path();
     for (const auto& component : path) {
@@ -235,12 +349,81 @@ fs::path sprite_path(const fs::path& manifest, const std::string& relative) {
     return target;
 }
 
+fs::path sprite_path(const fs::path& manifest, const std::string& relative) { return asset_path(manifest, relative, ".png"); }
+fs::path sound_path(const fs::path& manifest, const std::string& relative) { return asset_path(manifest, relative, ".wav"); }
+
+std::string import_sound(const fs::path& manifest, const fs::path& source) {
+    const auto relative = "assets/" + random_id() + ".wav";
+    const auto target = sound_path(manifest, relative);
+    fs::create_directories(target.parent_path());
+    fs::copy_file(source, target);
+    return relative;
+}
+
 std::string import_sprite(const fs::path& manifest, const fs::path& source) {
     const auto relative = "assets/" + random_id() + ".png";
     const auto target = sprite_path(manifest, relative);
     fs::create_directories(target.parent_path());
     fs::copy_file(source, target);
     return relative;
+}
+
+void export_game(const fs::path& manifest, const fs::path& runtime, const fs::path& destination) {
+    validate_path(manifest);
+    const auto document = read_document(manifest);
+    const auto project = decode(document);
+    if (project.characters.empty() || project.stages.empty())
+        throw std::runtime_error("Export needs at least one character and stage.");
+    if (!fs::is_regular_file(runtime)) throw std::runtime_error("FirstFrame Runtime is missing beside Studio.");
+    if (destination.empty()) throw std::runtime_error("Choose a new export folder.");
+    const auto target = fs::absolute(destination).lexically_normal();
+    if (target.filename().empty() || fs::exists(target) || !fs::is_directory(target.parent_path()))
+        throw std::runtime_error("Choose a new export folder inside an existing directory.");
+    reject_link(target);
+    const ExportDirectory staging(target.parent_path());
+    const auto package = staging.path / "package";
+    fs::create_directory(package);
+    fs::copy_file(runtime, package / runtime.filename());
+    write_document(package / "game.ffproject", document, false);
+#ifdef _WIN32
+    for (const auto* dependency : {"libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"}) {
+        const auto source = runtime.parent_path() / dependency;
+        if (fs::is_regular_file(source)) fs::copy_file(source, package / dependency);
+    }
+#endif
+    std::set<std::string> sprites, sounds;
+    const auto clip_assets = [&](const Animation& clip) {
+        for (const auto& frame : clip.frames) if (!frame.sprite.empty()) sprites.insert(frame.sprite);
+    };
+    for (const auto& character : project.characters) {
+        for (const auto& animation : character.animations) clip_assets(animation);
+        for (const auto& animation : character.custom_animations) clip_assets(animation.clip);
+    }
+    for (const auto& stage : project.stages) {
+        if (!stage.background.empty()) sprites.insert(stage.background);
+        if (!stage.foreground.empty()) sprites.insert(stage.foreground);
+        if (!stage.music.empty()) sounds.insert(stage.music);
+    }
+    if (!project.game.hit_sound.empty()) sounds.insert(project.game.hit_sound);
+    if (!project.game.block_sound.empty()) sounds.insert(project.game.block_sound);
+    const auto copy_assets = [&](const auto& assets, auto resolve) {
+        for (const auto& asset : assets) {
+            const auto source = resolve(manifest, asset);
+            if (!fs::is_regular_file(source)) throw std::runtime_error("Missing export asset: " + asset);
+            const auto output = package / path_from_utf8(asset);
+            fs::create_directories(output.parent_path());
+            fs::copy_file(source, output);
+        }
+    };
+    copy_assets(sprites, sprite_path);
+    copy_assets(sounds, sound_path);
+#ifdef _WIN32
+    if (!MoveFileExW(package.c_str(), target.c_str(), 0))
+        throw std::runtime_error("Could not publish the package to the selected folder.");
+#else
+    if (fs::exists(target)) throw std::runtime_error("The export folder already exists.");
+    fs::rename(package, target);
+#endif
 }
 
 Project create_project(const fs::path& manifest, const std::string& name) {
@@ -256,6 +439,7 @@ void create_project(const fs::path& manifest, const Project& project) {
         {"characterDefinitions", write_characters(project.characters, Json::array())},
         {"stageDefinitions", write_stages(project.stages, Json::array())}};
     write_layout(document, project.actions);
+    write_game(document, project.game);
     decode(document);
     write_document(manifest, document, false);
 }
@@ -352,8 +536,14 @@ Json update_project(Json document, const Project& project) {
             }
         }
     }
+    if (document["schemaVersion"] < 8) {
+        if (document.contains("game")) throw std::runtime_error("A legacy project already uses the reserved game field.");
+        for (const auto& stage : document.value("stageDefinitions", Json::array()))
+            if (stage.contains("presentation")) throw std::runtime_error("A legacy stage already uses presentation.");
+    }
     document["schemaVersion"] = project_schema_version;
     write_layout(document, project.actions);
+    write_game(document, project.game);
     document["characterDefinitions"] = write_characters(project.characters, previous);
     document["stageDefinitions"] = write_stages(project.stages, document.value("stageDefinitions", Json::array()));
     decode(document);

@@ -564,7 +564,8 @@ void emit_animation(TickEvents& events, std::uint64_t tick, const FighterState& 
     }
 }
 
-RoundResult resolve_round(const MatchState& state, const std::array<Character, 2>& characters, const Stage& stage) {
+RoundResult resolve_round(const MatchState& state, const std::array<Character, 2>& characters, const Stage& stage,
+    unsigned tick_rate) {
     const auto a = state.fighters[0].health;
     const auto b = state.fighters[1].health;
     if (a == 0 || b == 0) {
@@ -573,7 +574,7 @@ RoundResult resolve_round(const MatchState& state, const std::array<Character, 2
         }
         return a > b ? RoundResult::Player1 : RoundResult::Player2;
     }
-    if (stage.round_seconds == 0 || state.round_ticks < static_cast<unsigned>(stage.round_seconds * 60)) {
+    if (stage.round_seconds == 0 || state.round_ticks < static_cast<unsigned>(stage.round_seconds) * tick_rate) {
         return RoundResult::Fighting;
     }
     const auto score_a = std::int64_t(a) * characters[1].max_health;
@@ -585,8 +586,11 @@ RoundResult resolve_round(const MatchState& state, const std::array<Character, 2
 }
 }
 
-Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_t seed, Stage stage, InputLayout layout)
-    : characters_(std::move(characters)), rules_(rules), stage_(std::move(stage)), layout_(std::move(layout)) {
+Match::Match(std::array<Character, 2> characters, InputRules rules, std::uint32_t seed, Stage stage, InputLayout layout,
+    unsigned tick_rate)
+    : characters_(std::move(characters)), rules_(rules), stage_(std::move(stage)), layout_(std::move(layout)),
+      tick_rate_(tick_rate) {
+    if (tick_rate < min_tick_rate || tick_rate > max_tick_rate) throw std::invalid_argument("Unsupported tick rate.");
     if (layout_.size() > action_capacity) throw std::invalid_argument("Too many logical input actions.");
     extended_ = !layout_.empty() || std::ranges::any_of(characters_, [](const Character& character) {
         return character.attacks.size() > action_names.size() || character.gameplay != GameplayDefinition{} ||
@@ -780,7 +784,7 @@ TickEvents Match::step(const PlayerInputs& inputs) {
     if (state_.round_ticks != std::numeric_limits<std::uint32_t>::max()) {
         ++state_.round_ticks;
     }
-    state_.result = resolve_round(state_, characters_, stage_);
+    state_.result = resolve_round(state_, characters_, stage_, tick_rate_);
     if (state_.result != RoundResult::Fighting) {
         state_.cues = {};
         for (std::size_t i = 0; i < fighters.size(); ++i) {

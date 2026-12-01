@@ -8,6 +8,7 @@ namespace firstframe {
 namespace {
 constexpr std::uint8_t version = 5;
 constexpr std::uint8_t extended_version = 6;
+constexpr std::uint8_t custom_rate_version = 7, custom_rate_extended_version = 8;
 constexpr std::size_t extended_base = 8 + (3 + 7 * InputState::history_size + action_capacity - 4) * 2 +
     3 * (max_projectiles + max_cinematic_cues);
 constexpr std::size_t script_attack_size = 6;
@@ -164,8 +165,11 @@ std::vector<std::uint8_t> Match::snapshot() const {
     const unsigned input_width = extended_ ? 8 : 1;
     const std::size_t action_count = extended_ ? action_capacity : 4;
     bytes.reserve(snapshot_size + (extended_ ? extended_base +
-        custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0));
-    write(bytes, extended_ ? extended_version : version, 1);
+        custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0) +
+        (tick_rate_ == simulation_hz ? 0 : 2));
+    write(bytes, tick_rate_ == simulation_hz ? (extended_ ? extended_version : version) :
+        (extended_ ? custom_rate_extended_version : custom_rate_version), 1);
+    if (tick_rate_ != simulation_hz) write(bytes, tick_rate_, 2);
     if (extended_) write(bytes, catalog_signature(*this), 8);
     write(bytes, state_.tick, 8);
     write(bytes, state_.rng, 4);
@@ -256,11 +260,15 @@ bool Match::restore(std::span<const std::uint8_t> bytes) {
     const unsigned input_width = extended_ ? 8 : 1;
     const std::size_t action_count = extended_ ? action_capacity : 4;
     const auto size = snapshot_size + (extended_ ? extended_base +
-        custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0);
-    if (bytes.size() != size || bytes.front() != (extended_ ? extended_version : version)) {
+        custom_state_size(characters_[0]) + custom_state_size(characters_[1]) : 0) +
+        (tick_rate_ == simulation_hz ? 0 : 2);
+    const auto expected = tick_rate_ == simulation_hz ? (extended_ ? extended_version : version) :
+        (extended_ ? custom_rate_extended_version : custom_rate_version);
+    if (bytes.size() != size || bytes.front() != expected) {
         return false;
     }
     Reader reader{bytes.subspan(1)};
+    if (tick_rate_ != simulation_hz && reader.read(2) != tick_rate_) return false;
     if (extended_ && reader.read(8) != catalog_signature(*this)) return false;
     const auto read_move = [&] {
         const auto index = static_cast<MoveIndex>(reader.read(move_width));

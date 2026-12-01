@@ -1,5 +1,6 @@
 #pragma once
 #include "simulation/character.hpp"
+#include "core/tick_clock.hpp"
 #include "simulation/input.hpp"
 #include "simulation/stage.hpp"
 
@@ -114,11 +115,12 @@ public:
     static constexpr int stage_right = 480;
 
     explicit Match(std::array<Character, 2> characters, InputRules rules = {}, std::uint32_t seed = 1,
-        Stage stage = {}, InputLayout layout = {});
+        Stage stage = {}, InputLayout layout = {}, unsigned tick_rate = simulation_hz);
     const MatchState& state() const { return state_; }
     const Character& character(std::size_t player) const { return characters_.at(player); }
     const Stage& stage() const { return stage_; }
     const InputLayout& layout() const { return layout_; }
+    unsigned tick_rate() const { return tick_rate_; }
     std::span<const CommandFeedback> command_feedback(std::size_t player) const { return feedback_.at(player); }
     const AnimationFrame* frame(std::size_t player) const;
     const Attack* active_attack(std::size_t player) const;
@@ -144,6 +146,7 @@ private:
     InputLayout layout_;
     std::array<std::vector<CommandFeedback>, 2> feedback_;
     bool extended_ = false;
+    unsigned tick_rate_;
     MatchState state_;
 };
 }

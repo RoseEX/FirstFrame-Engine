@@ -190,7 +190,18 @@ struct Studio {
                     if (!error.empty()) throw std::runtime_error(character.name + ": " + error);
                 }
             }
-            set_status("Project data and character assets validated.");
+            const auto validate_asset = [&](auto resolve, const auto& asset) {
+                if (!asset.empty() && !fs::is_regular_file(resolve(active_path, asset)))
+                    throw std::runtime_error("Missing asset: " + asset);
+            };
+            for (const auto& stage : draft->stages) {
+                validate_asset(firstframe::sprite_path, stage.background);
+                validate_asset(firstframe::sprite_path, stage.foreground);
+                validate_asset(firstframe::sound_path, stage.music);
+            }
+            validate_asset(firstframe::sound_path, draft->game.hit_sound);
+            validate_asset(firstframe::sound_path, draft->game.block_sound);
+            set_status("Project data and assets validated.");
         } catch (const std::exception& failure) {
             set_status(failure.what(), true);
         }
@@ -499,10 +510,16 @@ struct ImGuiSession {
 
 int main(int argc, char** argv) {
     const bool create_demo = argc == 3 && std::string_view(argv[1]) == "--create-demo";
+    const bool export_game = argc > 1 && std::string_view(argv[1]) == "--export-game";
     const bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke-test";
     try {
         if (create_demo) {
             firstframe::create_demo(path_from_utf8(argv[2]));
+            return 0;
+        }
+        if (export_game) {
+            if (argc != 4) throw std::runtime_error("Usage: FirstFrameStudio --export-game PROJECT.ffproject DESTINATION");
+            firstframe::export_game(path_from_utf8(argv[2]), firstframe::bundled_runtime(), path_from_utf8(argv[3]));
             return 0;
         }
         const auto title = "FirstFrame Studio " + std::string(firstframe::version());
@@ -560,6 +577,7 @@ int main(int argc, char** argv) {
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
             const auto now = std::chrono::steady_clock::now();
+            clock.set_rate(studio.draft ? studio.draft->game.tick_rate : firstframe::simulation_hz);
             running = studio.draw(clock.advance(now - last_frame));
             last_frame = now;
             ImGui::Render();
@@ -578,7 +596,7 @@ int main(int argc, char** argv) {
         return 0;
     } catch (const std::exception& failure) {
         std::cerr << "FirstFrame Studio: " << failure.what() << '\n';
-        if (!smoke && !create_demo) {
+        if (!smoke && !create_demo && !export_game) {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FirstFrame Studio", failure.what(), nullptr);
         }
         return 1;
