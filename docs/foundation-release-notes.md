@@ -1,4 +1,6 @@
-# FirstFrame 0.1.0 draft release notes
+# FirstFrame foundation release draft notes
+
+Tentative version `0.0.010`. Review the final candidate before publishing.
 
 FirstFrame's first milestone lets you build and play a local 2D fighting game on Windows. Create a project in Studio, define fighters and a stage, and run a two-player match in Studio or in the standalone Runtime.
 

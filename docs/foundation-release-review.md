@@ -1,6 +1,6 @@
-# FirstFrame 0.1.0 release review
+# FirstFrame foundation release review
 
-The Windows milestone checks passed for candidate `0.0.005` at commit `485dd3c` on December 1, 2026. Version promotion is ready for an owner decision. Public release scope still depends on the project's licensing and whether the release will include Windows binaries.
+The Windows milestone checks passed for candidate `0.0.005` at commit `485dd3c` on December 1, 2026. The owner later set `0.0.010` as the tentative foundation release version and reserved `0.1.0` for a larger release. The evidence below describes the reviewed candidate. Public release scope still depends on the project's licensing and whether the release will include Windows binaries.
 
 ## Milestone acceptance
 
@@ -32,7 +32,7 @@ Both apps passed a Windows-only PATH smoke test with the matching UCRT64 compile
 ## Owner decisions
 
 - Confirm the FirstFrame license and intended release assets. The repository currently leaves project licensing undecided. A Windows binary download would include the runtime DLLs and applicable notices.
-- Approve version promotion to `0.1.0` on `dev` if proceeding. Rebuild and retest after the version changes so published checksums describe the promoted binaries.
+- Confirm the foundation release version and approve its promotion on `dev` when ready. Rebuild and retest the actual candidate to establish its checksums and test results.
 - Review the promoted commit before authorizing a push, a merge to `main`, a tag, or publication. A trial integration of the reviewed candidate with GitHub `main` was clean, retained the Ko-fi link, and excluded `AGENTS.md` from the resulting tree.
 
-See the [draft release notes](release-notes-0.1.0.md), [build instructions](building.md), [project format](project-format.md), and [determinism guide](determinism.md).
+See the [draft release notes](foundation-release-notes.md), [build instructions](building.md), [project format](project-format.md), and [determinism guide](determinism.md).

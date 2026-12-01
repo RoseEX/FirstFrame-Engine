@@ -101,13 +101,16 @@ The intended workflow is to export the server, copy it to a host and launch it. 
 | 00 | Engine and Studio foundation | Implemented on `dev` |
 | 01 | Deterministic simulation and character tools | Implemented on `dev` |
 | 02 | Playable combat and game creation | Implemented on `dev` |
-| 0.1.0 | Christmas stabilization and release review | Planned |
+| 0.0.010 | Foundation release | Tentative target |
 | 03–05 | Expanded combat, input commands, combos and Lua | Planned |
-| 06–07 | Studio refinement and advanced character tools | Planned |
+| 06 | [Studio refresh](docs/design/phase-06-studio-refresh.md) | Planned |
+| 07 | Advanced character tools | Planned |
 | 08A–08C | Game creation suite, cinematic runtime and Cutscene Editor | Planned |
 | 09 | Game modes, AI and replays | Planned |
 | 10A–10I | Dedicated servers, rollback, online services and administration | Planned |
 | 11 | Distribution and export tools | Planned |
+
+Version `0.1.0` is reserved for a larger release. Its scope and target date are open.
 
 ## Development principles
 
