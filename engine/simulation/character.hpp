@@ -72,6 +72,14 @@ struct Attack {
 };
 Attack starter_attack(std::size_t slot);
 
+struct SpriteAppearance {
+    static constexpr int min_scale = 1;
+    static constexpr int max_scale = 400;
+    int scale_percent = 100;
+    bool flip_horizontal = false;
+    bool operator==(const SpriteAppearance&) const = default;
+};
+
 struct Character {
     std::string id;
     std::string name = "New Character";
@@ -80,6 +88,7 @@ struct Character {
     int max_health = 1000;
     std::array<Attack, 4> attacks{};
     std::array<int, 4> attack_priority{0, 1, 2, 3};
+    SpriteAppearance sprite_appearance;
     bool operator==(const Character&) const = default;
 };
 

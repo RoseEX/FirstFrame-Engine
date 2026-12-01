@@ -194,3 +194,21 @@ TEST_CASE_METHOD(ProjectFixture, "Sprite imports use portable unique paths under
     CHECK_THROWS(sprite_path(manifest, "assets/item:alternate.png"));
     CHECK_THROWS(sprite_path(manifest, "../bad.png"));
 }
+
+TEST_CASE_METHOD(ProjectFixture, "Sprite scale and default flip persist and reject invalid scales") {
+    auto project = create_project(manifest, "Appearance");
+    Character character;
+    character.id = new_object_id();
+    project.characters.push_back(character);
+    save_project(manifest, project);
+    CHECK(load_project(manifest).characters[0].sprite_appearance == SpriteAppearance{});
+
+    project.characters[0].sprite_appearance = {12, true};
+    save_project(manifest, project);
+    CHECK(load_project(manifest) == project);
+
+    const auto valid = read();
+    project.characters[0].sprite_appearance.scale_percent = 0;
+    CHECK_THROWS(save_project(manifest, project));
+    CHECK(read() == valid);
+}

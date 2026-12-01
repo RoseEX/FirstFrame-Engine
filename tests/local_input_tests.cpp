@@ -1,10 +1,33 @@
 #include "platform/local_input.hpp"
+#include "platform/sprites.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 #include <stdexcept>
 
 using namespace firstframe;
+
+TEST_CASE("Scaled and flipped sprites preserve their actor origin in either facing") {
+    AnimationFrame frame;
+    frame.origin_x = 20;
+    frame.origin_y = 72;
+    const SDL_FRect source{128, 0, 100, 80};
+    const SpriteAppearance appearance{25, true};
+    const auto right = place_sprite(frame, appearance, source, 50, 10, true);
+    CHECK(right.flipped);
+    CHECK(right.left == 30);
+    CHECK(right.top == 28);
+    CHECK(right.width == 25);
+    CHECK(right.height == 20);
+    const auto left = place_sprite(frame, appearance, source, 50, 10, false);
+    CHECK_FALSE(left.flipped);
+    CHECK(left.left == 45);
+    CHECK(left.top == right.top);
+    const auto original = place_sprite(frame, {}, source, 50, 10, true);
+    CHECK_FALSE(original.flipped);
+    CHECK(original.left == 30);
+    CHECK(original.height == 80);
+}
 
 namespace {
 struct GamepadSession {

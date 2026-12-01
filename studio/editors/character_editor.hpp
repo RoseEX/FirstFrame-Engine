@@ -19,7 +19,8 @@ public:
 private:
     void draw_character(Project& project);
     void draw_animation(Character& character, const std::filesystem::path& manifest, unsigned ticks);
-    void draw_frame_canvas(AnimationFrame& frame, const std::filesystem::path& manifest);
+    void draw_frame_canvas(AnimationFrame& frame, const SpriteAppearance& appearance,
+        const std::filesystem::path& manifest);
     void draw_movement(const Project& project, const std::filesystem::path& manifest, unsigned ticks);
     void draw_controls();
 

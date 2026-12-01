@@ -8,6 +8,10 @@
 
 Player 1 defaults to WASD for directions and F/G/H/J for LMHS. Player 2 uses the arrow keys and numpad 1–4. A gamepad uses the D-pad or left stick for directions and the four face buttons for LMHS. In **Controls**, select a binding and press the desired key or gamepad button. Opposite-direction policy and remapped inputs apply in the current Studio session.
 
+### Size and orient a character's sprites
+
+Select a character, then open a frame in **Animation & Boxes**. Set **Sprite scale** above the canvas or click a percentage preset. Enable **Flip sprites horizontally by default** for left-facing source art. These settings apply to every frame for that character in Studio previews and Runtime. The origin stays anchored and fighters still turn to face their opponent. Use **Zoom** to adjust the canvas view. Collision box coordinates are in game pixels and need to be authored to match the displayed artwork. Save with Ctrl+S.
+
 ## Build and play a match
 
 1. Select a character in **Characters**, then open **Attacks**. Fill the unassigned LMHS slots with starter attacks, or configure and enable each one. The attack's selected animation can refer to an authored clip. Select **Use hitboxes from animation frames** to use the Hit boxes from that clip during its active ticks.

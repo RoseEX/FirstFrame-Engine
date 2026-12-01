@@ -25,4 +25,13 @@ private:
 };
 
 SDL_FRect sprite_region(const AnimationFrame& frame, const SDL_Texture& texture);
+
+struct SpritePlacement {
+    float left, top, width, height;
+    bool flipped;
+};
+
+// World-space placement. Y increases up and the sprite pivots at the actor origin.
+SpritePlacement place_sprite(const AnimationFrame& frame, const SpriteAppearance& appearance,
+    SDL_FRect source, float x, float y, bool face_right);
 }

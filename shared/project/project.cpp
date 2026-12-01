@@ -232,6 +232,9 @@ void save_project(const fs::path& manifest, const Project& project) {
             if (character.contains("combat")) {
                 throw std::runtime_error("A legacy character has a conflicting combat field.");
             }
+            if (character.contains("spriteAppearance")) {
+                throw std::runtime_error("A legacy character has a conflicting spriteAppearance field.");
+            }
             for (std::size_t i = 7; i < motion_names.size(); ++i) {
                 if (character.at("animations").contains(std::string(motion_names[i]))) {
                     throw std::runtime_error("A legacy character has a conflicting combat animation name.");

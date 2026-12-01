@@ -240,6 +240,10 @@ std::vector<Character> read_characters(const Json& definitions, bool combat) {
         }
         if (combat) {
             read_combat(character, data.at("combat"));
+            const auto appearance = data.value("spriteAppearance", Json::object());
+            character.sprite_appearance.scale_percent = integer(appearance.value("scalePercent", Json(100)),
+                SpriteAppearance::min_scale, SpriteAppearance::max_scale);
+            character.sprite_appearance.flip_horizontal = appearance.value("flipHorizontal", false);
         }
         characters.push_back(std::move(character));
     }
@@ -269,6 +273,13 @@ Json write_characters(const std::vector<Character>& characters, const Json& prev
             animations[key] = update_animation(character.animations[i], animations.value(key, Json::object()));
         }
         updated["combat"] = update_combat(character, updated.value("combat", Json::object()));
+        const auto& appearance = character.sprite_appearance;
+        if (appearance != SpriteAppearance{} || updated.contains("spriteAppearance")) {
+            auto settings = updated.value("spriteAppearance", Json::object());
+            settings["scalePercent"] = appearance.scale_percent;
+            settings["flipHorizontal"] = appearance.flip_horizontal;
+            updated["spriteAppearance"] = std::move(settings);
+        }
         result.push_back(std::move(updated));
     }
     return result;

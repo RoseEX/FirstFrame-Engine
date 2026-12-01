@@ -46,4 +46,13 @@ SDL_FRect sprite_region(const AnimationFrame& frame, const SDL_Texture& texture)
     return {static_cast<float>(rect.x), static_cast<float>(rect.y),
         static_cast<float>(rect.width), static_cast<float>(rect.height)};
 }
+
+SpritePlacement place_sprite(const AnimationFrame& frame, const SpriteAppearance& appearance,
+    SDL_FRect source, float x, float y, bool face_right) {
+    const float scale = appearance.scale_percent / 100.0f;
+    const bool flipped = appearance.flip_horizontal == face_right;
+    const float origin_x = flipped ? source.w - frame.origin_x : frame.origin_x;
+    return {x - origin_x * scale, y + frame.origin_y * scale,
+        source.w * scale, source.h * scale, flipped};
+}
 }

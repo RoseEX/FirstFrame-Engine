@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.005
+
+- Add saved per-character sprite scale and default horizontal flip in Studio and Runtime.
+
 ## 0.0.004
 
 - Reject duplicate manifest fields before opening or saving a project.

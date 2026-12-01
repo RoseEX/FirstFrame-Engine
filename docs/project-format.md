@@ -21,3 +21,5 @@ Each character has a stable ID, movement parameters in raw signed Q16.16 units, 
 The character `combat` object stores maximum health, action priority, and moves keyed by L/M/H/S. Stage definitions include stable IDs, ground height and horizontal bounds, two spawn coordinates, camera limits, a round timer, and an optional background reference. Retained combat and stage objects preserve extension fields.
 
 Imported PNG references are project-relative and stay under `assets/`. Keep the manifest and assets directory together when moving or copying a project. Missing sprites are reported in the preview. Recent projects and the dock layout are stored in Studio preferences.
+
+The optional character `spriteAppearance` object stores `scalePercent` from 1 through 400 and `flipHorizontal` for left-facing source art. Missing settings default to 100 percent and right-facing art. Builds before 0.0.005 use the original sprite appearance.

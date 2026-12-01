@@ -45,15 +45,15 @@ struct Canvas {
         draw->AddRect(top_left, bottom_right, color, 0, highlight ? 3.0f : 1.0f);
     }
 
-    void sprite(const AnimationFrame& frame, const SDL_FRect& region, SDL_Texture* texture,
+    void sprite(const AnimationFrame& frame, const SpriteAppearance& appearance,
+        const SDL_FRect& region, SDL_Texture* texture,
         float x, float y, bool face_right) const {
-        const float left = face_right ? x - frame.origin_x : x + frame.origin_x - region.w;
-        const float top = y + frame.origin_y;
-        const ImVec2 uv0{(face_right ? region.x : region.x + region.w) / texture->w, region.y / texture->h};
-        const ImVec2 uv1{(face_right ? region.x + region.w : region.x) / texture->w,
+        const auto placed = place_sprite(frame, appearance, region, x, y, face_right);
+        const ImVec2 uv0{(placed.flipped ? region.x + region.w : region.x) / texture->w, region.y / texture->h};
+        const ImVec2 uv1{(placed.flipped ? region.x : region.x + region.w) / texture->w,
             (region.y + region.h) / texture->h};
         draw->AddImage(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(texture)),
-            point(left, top), point(left + region.w, top - region.h), uv0, uv1);
+            point(placed.left, placed.top), point(placed.left + placed.width, placed.top - placed.height), uv0, uv1);
     }
 };
 
@@ -281,7 +281,19 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
     ImGui::InputText("Event marker", &frame.marker);
     ImGui::EndDisabled();
 
-    draw_frame_canvas(frame, manifest);
+    auto& appearance = character.sprite_appearance;
+    ImGui::SetNextItemWidth(125.0f);
+    ImGui::DragInt("Sprite scale", &appearance.scale_percent, 1.0f, SpriteAppearance::min_scale,
+        SpriteAppearance::max_scale, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    for (const int percent : {12, 25, 50, 100}) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton((std::to_string(percent) + "%").c_str())) {
+            appearance.scale_percent = percent;
+        }
+    }
+    ImGui::Checkbox("Flip sprites horizontally by default", &appearance.flip_horizontal);
+    ImGui::SetItemTooltip("Use this when the source art faces left. Fighters still turn to face their opponent.");
+    draw_frame_canvas(frame, appearance, manifest);
 
     ImGui::BeginDisabled(playing_);
     if (ImGui::CollapsingHeader("Sprite", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -373,7 +385,8 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
     }
 }
 
-void CharacterEditor::draw_frame_canvas(AnimationFrame& frame, const std::filesystem::path& manifest) {
+void CharacterEditor::draw_frame_canvas(AnimationFrame& frame, const SpriteAppearance& appearance,
+    const std::filesystem::path& manifest) {
     ImGui::Checkbox("Draw boxes", &drawing_);
     ImGui::SameLine();
     int category = static_cast<int>(draw_kind_);
@@ -395,7 +408,7 @@ void CharacterEditor::draw_frame_canvas(AnimationFrame& frame, const std::filesy
         if (!frame.sprite.empty()) {
             try {
                 auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame.sprite)));
-                canvas.sprite(frame, sprite_region(frame, *texture), texture, 0, 0, true);
+                canvas.sprite(frame, appearance, sprite_region(frame, *texture), texture, 0, 0, true);
             } catch (const std::exception& failure) {
                 error = failure.what();
             }
@@ -497,7 +510,7 @@ void CharacterEditor::draw_movement(const Project& project, const std::filesyste
             if (frame && !frame->sprite.empty()) {
                 try {
                     auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame->sprite)));
-                    canvas.sprite(*frame, sprite_region(*frame, *texture), texture,
+                    canvas.sprite(*frame, match_->character(i).sprite_appearance, sprite_region(*frame, *texture), texture,
                         pixels(actor.x), pixels(actor.y), actor.face_right);
                     rendered = true;
                 } catch (const std::exception& failure) {

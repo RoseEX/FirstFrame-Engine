@@ -123,13 +123,12 @@ SDL_Texture* MatchView::draw(const Match& match, const std::filesystem::path& ma
             try {
                 auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame->sprite)));
                 const auto source = sprite_region(*frame, *texture);
-                const auto x = pixels(actor.x) +
-                    (actor.face_right ? -frame->origin_x : frame->origin_x - source.w);
-                const auto top = pixels(actor.y) + frame->origin_y;
-                const SDL_FRect destination{camera.x(x), camera.y(top),
-                    source.w * camera.scale, source.h * camera.scale};
+                const auto placement = place_sprite(*frame, match.character(i).sprite_appearance,
+                    source, pixels(actor.x), pixels(actor.y), actor.face_right);
+                const SDL_FRect destination{camera.x(placement.left), camera.y(placement.top),
+                    placement.width * camera.scale, placement.height * camera.scale};
                 drawn = SDL_RenderTextureRotated(renderer_, texture, &source, &destination, 0, nullptr,
-                    actor.face_right ? SDL_FLIP_NONE : SDL_FLIP_HORIZONTAL);
+                    placement.flipped ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
             } catch (const std::exception& failure) {
                 diagnostic_ = failure.what();
             }
