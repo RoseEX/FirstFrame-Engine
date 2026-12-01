@@ -1,4 +1,5 @@
 #include "core/version.hpp"
+#include "application/edit_history.hpp"
 #include "core/tick_clock.hpp"
 #include "editors/character_editor.hpp"
 #include "platform/desktop.hpp"
@@ -40,15 +41,62 @@ struct Studio {
     fs::path recent_file;
     std::optional<firstframe::Project> project;
     std::optional<firstframe::Project> draft;
+    std::optional<firstframe::Project> recovery, autosaved;
+    firstframe::EditHistory history;
+    std::chrono::steady_clock::time_point next_autosave{};
     std::vector<std::string> recent;
     firstframe::CharacterEditor editor;
     bool reset_editor = false;
+    bool reset_layout = false;
+    ImGuiTextFilter asset_filter;
+    std::vector<std::string> assets;
+    std::chrono::steady_clock::time_point refresh_assets{};
+    bool show_project_file = false;
 
     bool dirty() const { return project && *draft != *project; }
 
     void revert() {
+        history.record(*draft);
         draft = project;
+        history.record(*draft);
         reset_editor = true;
+    }
+
+    void clear_recovery() {
+        recovery.reset();
+        autosaved.reset();
+        try {
+            firstframe::clear_recovery(active_path);
+        } catch (const std::exception& failure) {
+            set_status(failure.what(), true);
+        }
+    }
+
+    void autosave() {
+        const auto now = std::chrono::steady_clock::now();
+        if (!project || recovery || now < next_autosave) return;
+        next_autosave = now + std::chrono::seconds(5);
+        if (!dirty()) {
+            if (autosaved) clear_recovery();
+        } else if (autosaved != draft) {
+            try {
+                firstframe::save_recovery(active_path, *project, *draft);
+                autosaved = draft;
+            } catch (const std::exception& failure) {
+                set_status(failure.what(), true);
+            }
+        }
+    }
+
+    void undo(bool redo = false) {
+        if (!draft) return;
+        history.record(*draft);
+        if (redo ? history.can_redo() : history.can_undo()) {
+            if (redo) history.redo(*draft);
+            else history.undo(*draft);
+            editor.refresh();
+            set_status(redo ? "Edit redone." : "Edit undone.");
+        }
     }
 
     void read_recent() {
@@ -67,7 +115,20 @@ struct Studio {
     void activate(const fs::path& path, firstframe::Project loaded) {
         active_path = path;
         project = std::move(loaded);
-        revert();
+        draft = project;
+        history.reset(*draft);
+        reset_editor = true;
+        assets.clear();
+        refresh_assets = {};
+        show_project_file = false;
+        autosaved.reset();
+        next_autosave = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        recovery.reset();
+        try {
+            recovery = firstframe::load_recovery(path);
+        } catch (const std::exception& failure) {
+            set_status(failure.what(), true);
+        }
         location = path_to_utf8(path);
         std::erase(recent, location);
         recent.insert(recent.begin(), location);
@@ -100,24 +161,61 @@ struct Studio {
 
     void save() {
         try {
+            if (firstframe::load_project(active_path) != *project) {
+                throw std::runtime_error("The project on disk changed. Studio kept the current draft.");
+            }
             firstframe::save_project(active_path, *draft);
             project = draft;
             set_status("Project saved.");
+            clear_recovery();
         } catch (const std::exception& failure) {
             set_status(failure.what(), true);
         }
     }
 
+    void draw_assets() {
+        if (!ImGui::TreeNodeEx("Assets", ImGuiTreeNodeFlags_DefaultOpen)) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= refresh_assets) {
+            refresh_assets = now + std::chrono::seconds(2);
+            assets.clear();
+            std::error_code error_code;
+            const auto directory = active_path.parent_path() / "assets";
+            for (fs::directory_iterator item(directory, error_code), end; !error_code && item != end;
+                item.increment(error_code)) {
+                if (item->path().extension() == ".png" && item->is_regular_file(error_code)) {
+                    assets.push_back("assets/" + path_to_utf8(item->path().filename()));
+                }
+            }
+            std::ranges::sort(assets);
+        }
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputTextWithHint("##Filter assets", "Filter PNGs", asset_filter.InputBuf,
+                sizeof(asset_filter.InputBuf))) asset_filter.Build();
+        for (const auto& asset : assets) {
+            const auto* name = asset.c_str() + std::string_view("assets/").size();
+            if (!asset_filter.PassFilter(name)) continue;
+            if (ImGui::Selectable(name) && editor.editing_frame()) editor.use_sprite(*draft, active_path, asset);
+            ImGui::SetItemTooltip("Apply to the selected animation frame\n%s", asset.c_str());
+        }
+        ImGui::TreePop();
+    }
+
     bool draw(unsigned ticks) {
+        bool leave_draft = false;
         const auto* viewport = ImGui::GetMainViewport();
-        const auto dock = ImGui::GetID("StudioWorkspace");
+        const auto dock = ImGui::GetID("FirstFrameStudioWorkspace");
+        if (reset_layout) {
+            ImGui::DockBuilderRemoveNode(dock);
+            reset_layout = false;
+        }
         if (!ImGui::DockBuilderGetNode(dock)) {
             ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
             ImGui::DockBuilderSetNodeSize(dock, viewport->WorkSize);
             ImGuiID center = dock;
-            const auto left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
-            const auto right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.32f, nullptr, &center);
-            const auto bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.25f, nullptr, &center);
+            const auto bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.15f, nullptr, &center);
+            const auto left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.20f, nullptr, &center);
+            const auto right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.31f, nullptr, &center);
             ImGui::DockBuilderDockWindow("Project Explorer", left);
             ImGui::DockBuilderDockWindow("Workspace", center);
             ImGui::DockBuilderDockWindow("Inspector", right);
@@ -135,6 +233,8 @@ struct Studio {
                     project.reset();
                     draft.reset();
                     active_path.clear();
+                    recovery.reset();
+                    autosaved.reset();
                     reset_editor = true;
                     set_status("Project closed.");
                 }
@@ -143,16 +243,46 @@ struct Studio {
                 }
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Edit")) {
+                if (ImGui::MenuItem("Undo", "Ctrl+Z", false, draft && history.can_undo())) undo();
+                if (ImGui::MenuItem("Redo", "Ctrl+Y", false, draft && history.can_redo())) undo(true);
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Window")) {
+                if (ImGui::MenuItem("Reset workspace layout")) reset_layout = true;
+                ImGui::EndMenu();
+            }
             ImGui::EndMainMenuBar();
         }
         if (dirty() && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
             save();
         }
+        if (!ImGui::GetIO().WantTextInput) {
+            if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal)) undo();
+            if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal) ||
+                ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal)) undo(true);
+        }
 
         if (ImGui::Begin("Project Explorer")) {
             if (project) {
-                ImGui::TextWrapped("%s", project->name.c_str());
-                ImGui::TextWrapped("%s", path_to_utf8(active_path).c_str());
+                ImGui::TextWrapped("%s", draft->name.c_str());
+                if (ImGui::TreeNodeEx("Characters", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    for (std::size_t i = 0; i < draft->characters.size(); ++i) {
+                        ImGui::PushID(static_cast<int>(i));
+                        if (ImGui::Selectable(draft->characters[i].name.c_str(), editor.selected() == i)) editor.select(i);
+                        ImGui::PopID();
+                    }
+                    ImGui::TreePop();
+                }
+                if (ImGui::TreeNode("Stages")) {
+                    for (std::size_t i = 0; i < draft->stages.size(); ++i) {
+                        ImGui::PushID(static_cast<int>(i));
+                        if (ImGui::Selectable(draft->stages[i].name.c_str())) editor.select_stage(i);
+                        ImGui::PopID();
+                    }
+                    ImGui::TreePop();
+                }
+                draw_assets();
             } else {
                 ImGui::TextUnformatted("No project open.");
             }
@@ -161,10 +291,14 @@ struct Studio {
                 const auto entries = recent;
                 ImGui::BeginDisabled(dirty());
                 for (const auto& entry : entries) {
-                    if (ImGui::Selectable(entry.c_str())) {
+                    ImGui::PushID(entry.c_str());
+                    const auto name = path_to_utf8(path_from_utf8(entry).filename());
+                    if (ImGui::Selectable(name.c_str())) {
                         location = entry;
                         open(false);
                     }
+                    ImGui::SetItemTooltip("%s", entry.c_str());
+                    ImGui::PopID();
                 }
                 ImGui::EndDisabled();
             }
@@ -172,7 +306,25 @@ struct Studio {
         ImGui::End();
 
         if (ImGui::Begin("Workspace")) {
-            if (ImGui::CollapsingHeader("Project file", project ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BeginDisabled(dirty());
+            if (ImGui::Button("New / Open")) show_project_file = !show_project_file;
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!dirty());
+            if (ImGui::Button("Save")) save();
+            ImGui::SetItemTooltip("Save project (Ctrl+S)");
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            const bool playable = draft && !draft->characters.empty() && !draft->stages.empty();
+            ImGui::BeginDisabled(!playable);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.65f, 0.13f, 0.18f, 1.0f});
+            if (ImGui::Button("Play") || (playable && ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal))) {
+                editor.play();
+            }
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("Start or restart Local Match (F5)");
+            ImGui::EndDisabled();
+            if (!project || show_project_file) {
                 ImGui::TextWrapped("Enter an existing folder and a .ffproject filename.");
                 ImGui::BeginDisabled(dirty());
                 ImGui::InputText("Path", &location);
@@ -210,29 +362,49 @@ struct Studio {
         ImGui::End();
 
         if (ImGui::Begin("Inspector") && project) {
-            ImGui::InputText("Name", &draft->name);
-            ImGui::TextWrapped("ID %s", project->id.c_str());
-            ImGui::Text("Schema %d", firstframe::project_schema_version);
-            if (dirty()) {
-                ImGui::TextUnformatted("Unsaved changes");
-                if (ImGui::Button("Save")) {
-                    save();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Revert")) {
-                    revert();
+            if (ImGui::CollapsingHeader("Project", editor.editing_frame() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::InputText("Name", &draft->name);
+                ImGui::Text("Schema %d", firstframe::project_schema_version);
+                if (dirty()) {
+                    if (ImGui::Button("Revert to saved")) {
+                        revert();
+                        clear_recovery();
+                    }
                 }
             }
+            editor.inspector(*draft, active_path);
         }
         ImGui::End();
 
-        if (ImGui::Begin("Output") && !status.empty()) {
+        if (ImGui::Begin("Output")) {
+            if (draft) ImGui::Text("%s  |  %s  |  %s", draft->name.c_str(),
+                dirty() ? "Unsaved" : "Saved", draft->characters.empty() || draft->stages.empty() ?
+                    "Setup needed" : "Playable");
             if (error) {
                 ImGui::TextUnformatted("Error");
             }
-            ImGui::TextWrapped("%s", status.c_str());
+            if (!status.empty()) ImGui::TextWrapped("%s", status.c_str());
         }
         ImGui::End();
+
+        if (recovery && !close_requested) ImGui::OpenPopup("Recover unsaved edits");
+        if (ImGui::BeginPopupModal("Recover unsaved edits", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("A recovery copy is available for this project.");
+            if (ImGui::Button("Restore draft") && recovery) {
+                draft = recovery;
+                autosaved = draft;
+                recovery.reset();
+                history.record(*draft);
+                editor.refresh();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Keep saved project")) {
+                clear_recovery();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
 
         if (close_requested && dirty()) {
             ImGui::OpenPopup("Unsaved changes");
@@ -248,7 +420,17 @@ struct Studio {
             ImGui::SameLine();
             if (ImGui::Button("Discard and exit")) {
                 revert();
+                clear_recovery();
                 ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Button("Keep draft and exit")) {
+                try {
+                    firstframe::save_recovery(active_path, *project, *draft);
+                    leave_draft = true;
+                    ImGui::CloseCurrentPopup();
+                } catch (const std::exception& failure) {
+                    set_status(failure.what(), true);
+                }
             }
             ImGui::SameLine();
             if (ImGui::Button("Cancel")) {
@@ -260,7 +442,9 @@ struct Studio {
             }
             ImGui::EndPopup();
         }
-        return !(close_requested && !dirty());
+        if (draft && !ImGui::IsAnyItemActive()) history.record(*draft);
+        if (!leave_draft) autosave();
+        return !leave_draft && !(close_requested && !dirty());
     }
 };
 
@@ -302,7 +486,7 @@ int main(int argc, char** argv) {
             if (char* preferences = SDL_GetPrefPath("FirstFrame", "Studio")) {
                 const auto folder = path_from_utf8(preferences);
                 SDL_free(preferences);
-                ini_path = path_to_utf8(folder / "layout.ini");
+                ini_path = path_to_utf8(folder / "layout-009.ini");
                 studio.recent_file = folder / "recent-projects.txt";
                 studio.read_recent();
             }
@@ -312,6 +496,22 @@ int main(int argc, char** argv) {
         io.IniFilename = ini_path.empty() ? nullptr : ini_path.c_str();
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
         ImGui::StyleColorsDark();
+        auto& style = ImGui::GetStyle();
+        style.WindowPadding = {10, 8};
+        style.FramePadding = {7, 4};
+        style.FrameRounding = 4;
+        style.TabRounding = 5;
+        style.ChildRounding = 5;
+        style.Colors[ImGuiCol_WindowBg] = {0.078f, 0.083f, 0.101f, 1.0f};
+        style.Colors[ImGuiCol_FrameBg] = {0.14f, 0.15f, 0.18f, 1.0f};
+        style.Colors[ImGuiCol_Button] = {0.18f, 0.19f, 0.23f, 1.0f};
+        style.Colors[ImGuiCol_Header] = {0.44f, 0.12f, 0.16f, 1.0f};
+        style.Colors[ImGuiCol_HeaderHovered] = {0.55f, 0.17f, 0.22f, 1.0f};
+        style.Colors[ImGuiCol_HeaderActive] = {0.64f, 0.16f, 0.21f, 1.0f};
+        style.Colors[ImGuiCol_TabSelected] = {0.46f, 0.12f, 0.16f, 1.0f};
+        style.Colors[ImGuiCol_TabHovered] = {0.57f, 0.17f, 0.22f, 1.0f};
+        style.Colors[ImGuiCol_CheckMark] = {1.0f, 0.53f, 0.57f, 1.0f};
+        style.Colors[ImGuiCol_SliderGrabActive] = {0.98f, 0.32f, 0.38f, 1.0f};
         const float display_scale = SDL_GetWindowDisplayScale(desktop.window());
         if (display_scale > 0) {
             ImGui::GetStyle().FontScaleDpi = display_scale;
@@ -345,7 +545,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error(SDL_GetError());
             }
             if (!smoke) {
-                SDL_Delay(8);
+                SDL_Delay((SDL_GetWindowFlags(desktop.window()) & SDL_WINDOW_INPUT_FOCUS) ? 8 : 32);
             }
         } while (running && !smoke);
         return 0;

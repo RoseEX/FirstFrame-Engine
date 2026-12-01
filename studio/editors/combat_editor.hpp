@@ -13,8 +13,10 @@ public:
     void commands(Character& character);
     void scripts(Character& character);
     void stages(Project& project, const std::filesystem::path& manifest);
+    void select_stage(std::size_t stage) { stage_edit_ = stage_play_ = stage; }
+    void invalidate_match() { match_.reset(); }
     bool playtest(const Project& project, const std::filesystem::path& manifest, unsigned ticks,
-        bool window_focused, LocalInput& input, InputRules rules);
+        bool window_focused, LocalInput& input, InputRules rules, bool restart);
 
 private:
     void show(const Match& match, const std::filesystem::path& manifest, bool map = false);

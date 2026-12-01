@@ -13,4 +13,4 @@ Use the owner-supplied mockup to guide a native, dockable Studio layout. The cha
 
 Prioritize the common workflow of opening a character, selecting a motion and frame, adjusting the sprite and collision boxes, saving, and playtesting. Keep it usable at the current default window size as well as when maximized. Treat the mockup's example data and controls as design cues. Add visible commands when their workflows are supported.
 
-The original screenshot is kept locally at `docs/design/references/phase-06-studio-refresh.png`. Phase 06 requires explicit approval before implementation.
+The original screenshot is kept locally at `docs/design/references/phase-06-studio-refresh.png`. Version 0.0.009 introduced the refreshed workspace. [Studio guide](../studio-guide.md)

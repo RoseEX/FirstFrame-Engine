@@ -1,5 +1,6 @@
 #include "core/version.hpp"
 #include "project/project.hpp"
+#include "../studio/application/edit_history.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -84,6 +85,61 @@ TEST_CASE_METHOD(ProjectFixture, "Malformed and unsupported files are protected"
 
 TEST_CASE("The build exposes its FirstFrame version") {
     CHECK(version() == std::string_view{FIRSTFRAME_EXPECTED_VERSION});
+}
+
+TEST_CASE("Studio edit history undoes compound edits and drops redo when a new edit is made") {
+    Project project;
+    project.name = "Saved";
+    EditHistory history;
+    history.reset(project);
+    CHECK_FALSE(history.can_undo());
+    project.name = "Changed";
+    project.characters.emplace_back();
+    history.record(project);
+    history.record(project);
+    REQUIRE(history.can_undo());
+    history.undo(project);
+    CHECK(project.name == "Saved");
+    CHECK(project.characters.empty());
+    CHECK_FALSE(history.can_undo());
+    REQUIRE(history.can_redo());
+    history.redo(project);
+    CHECK(project.name == "Changed");
+    CHECK(project.characters.size() == 1);
+    history.undo(project);
+    project.name = "New edit";
+    history.record(project);
+    CHECK_FALSE(history.can_redo());
+}
+
+TEST_CASE_METHOD(ProjectFixture, "Studio recovery preserves the manifest and detects a stale draft") {
+    const auto saved = create_project(manifest, "Saved");
+    const auto bytes = read();
+    auto recovery_file = manifest;
+    recovery_file += ".autosave";
+    auto draft = saved;
+    draft.name = "Unsaved changes";
+    CHECK_FALSE(load_recovery(manifest).has_value());
+    save_recovery(manifest, saved, draft);
+    CHECK(read() == bytes);
+    CHECK(load_recovery(manifest) == draft);
+
+    auto changed = saved;
+    changed.name = "Edited elsewhere";
+    save_project(manifest, changed);
+    CHECK_FALSE(load_recovery(manifest).has_value());
+    CHECK_THROWS(save_recovery(manifest, saved, draft));
+    clear_recovery(manifest);
+    CHECK_FALSE(fs::exists(recovery_file));
+    CHECK(load_project(manifest) == changed);
+
+    const std::string unrelated = "Unrelated content";
+    std::ofstream(recovery_file, std::ios::binary) << unrelated;
+    CHECK_THROWS(save_recovery(manifest, changed, draft));
+    CHECK_THROWS(clear_recovery(manifest));
+    std::ifstream retained(recovery_file, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(retained), std::istreambuf_iterator<char>()};
+    CHECK(contents == unrelated);
 }
 
 TEST_CASE_METHOD(ProjectFixture, "Duplicate JSON fields are rejected without rewriting the manifest") {

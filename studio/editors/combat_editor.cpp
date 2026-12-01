@@ -223,7 +223,7 @@ void CombatEditor::attacks(Character& character) {
     }
     if (attack.frame_hitboxes && !projectile) {
         const char* category = attack.advanced.kind == AttackKind::Throw ? "Throw" : "Hit";
-        ImGui::TextWrapped("Draw %s boxes in Animation & Boxes for this attack's animation.", category);
+        ImGui::TextWrapped("Draw %s boxes in Animation for this attack's animation.", category);
     } else {
         int box[] = {attack.hitbox.x, attack.hitbox.y, attack.hitbox.width, attack.hitbox.height};
         if (ImGui::InputInt4("Hitbox X / Y / W / H", box)) {
@@ -428,7 +428,7 @@ void CombatEditor::show(const Match& match, const std::filesystem::path& manifes
 }
 
 bool CombatEditor::playtest(const Project& project, const std::filesystem::path& manifest, unsigned ticks,
-    bool window_focused, LocalInput& input, InputRules rules) {
+    bool window_focused, LocalInput& input, InputRules rules, bool restart) {
     if (project.characters.empty() || project.stages.empty()) {
         ImGui::TextWrapped("Create a character and stage to start a local match.");
         return false;
@@ -436,7 +436,7 @@ bool CombatEditor::playtest(const Project& project, const std::filesystem::path&
     select_item("Player 1", project.characters, players_[0]);
     select_item("Player 2", project.characters, players_[1]);
     select_item("Stage", project.stages, stage_play_);
-    if (ImGui::Button(match_ ? "Restart match" : "Start local match")) {
+    if (ImGui::Button(match_ ? "Restart match" : "Start local match") || restart) {
         match_.emplace(std::array{project.characters[players_[0]], project.characters[players_[1]]},
             rules, 1, project.stages[stage_play_]);
         pause_ = false;

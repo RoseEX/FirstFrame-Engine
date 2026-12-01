@@ -1,6 +1,6 @@
 # Project format
 
-Studio creates a UTF-8 JSON file with the extension `.ffproject`. Enter a path in an existing folder and a project name in the Workspace panel, then select **Create project**. Enter the path and select **Open project**, or choose a recent project from Project Explorer. Edit the name in the Inspector and select **Save** or press Ctrl+S. Use **File → Close project** after saving or reverting changes.
+Studio creates a UTF-8 JSON file with the extension `.ffproject`. Choose **New / Open**, enter a path in an existing folder and a project name, then select **Create project**. Enter the path and select **Open project**, or choose a recent project from Project Explorer. Edit the name in the Inspector and select **Save** or press Ctrl+S. Use **File → Close project** after saving or reverting changes.
 
 ```json
 {
@@ -28,6 +28,6 @@ Each move's optional `cancelRoutes` holds up to 16 entries with a stable `id`, a
 
 Schema 6 adds an optional `script` object to each character. It stores `apiVersion` (currently 1), up to 16 KiB of UTF-8 Lua `source`, and the boolean flags `enabled`, `attacks`, and `cinematics`. The flags default to false. Script source travels with the character in the manifest. Studio validates Lua syntax separately so it can retain unfinished drafts. [Lua gameplay API](scripting.md)
 
-Imported PNG references are project-relative and stay under `assets/`. Keep the manifest and assets directory together when moving or copying a project. Missing sprites are reported in the preview. Recent projects and the dock layout are stored in Studio preferences.
+Imported PNG references are project-relative and stay under `assets/`. Keep the manifest and assets directory together when moving or copying a project. Missing sprites are reported in the preview. Recent projects and the dock layout are stored in Studio preferences. Unsaved drafts are stored beside the manifest as `.ffproject.autosave` and are offered only when they match the saved project.
 
 The optional character `spriteAppearance` object stores `scalePercent` from 1 through 400 and `flipHorizontal` for left-facing source art. Missing settings default to 100 percent and right-facing art. Builds before 0.0.005 use the original sprite appearance.

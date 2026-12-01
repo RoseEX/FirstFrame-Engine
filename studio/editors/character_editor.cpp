@@ -1,4 +1,5 @@
 #include "editors/character_editor.hpp"
+#include "editors/frame_timeline.hpp"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -92,7 +93,7 @@ std::uint64_t frame_start(const Animation& animation, std::size_t frame) {
 
 void edit_rect(Rect& rect, int limit, bool source) {
     int values[] = {rect.x, rect.y, rect.width, rect.height};
-    if (ImGui::InputInt4(source ? "X / Y / W / H" : "X / Y / Width / Height", values)) {
+    if (ImGui::InputInt4("X / Y / W / H", values)) {
         const int low = source ? 0 : -limit;
         const int size_min = source ? 0 : 1;
         rect = {std::clamp(values[0], low, limit), std::clamp(values[1], low, limit),
@@ -108,12 +109,54 @@ void CharacterEditor::reset() {
     selected_ = dummy_ = motion_ = frame_ = box_ = 0;
     play_tick_ = 0;
     playing_ = drawing_ = match_paused_ = preview_focused_ = false;
+    animation_active_ = open_animation_ = open_stages_ = play_requested_ = false;
     box_start_.reset();
     copied_boxes_.clear();
     source_file_.clear();
     diagnostic_.clear();
     last_marker_.clear();
     input_.clear();
+}
+
+void CharacterEditor::refresh() {
+    playing_ = false;
+    match_.reset();
+    combat_.invalidate_match();
+    box_start_.reset();
+    box_ = 0;
+    input_.clear();
+}
+
+void CharacterEditor::select(std::size_t character) {
+    if (selected_ != character) frame_ = box_ = 0;
+    selected_ = character;
+    playing_ = false;
+    box_start_.reset();
+    open_animation_ = true;
+}
+
+void CharacterEditor::select_stage(std::size_t stage) {
+    combat_.select_stage(stage);
+    open_stages_ = true;
+}
+
+void CharacterEditor::play() { play_requested_ = true; }
+
+void CharacterEditor::use_sprite(Project& project, const std::filesystem::path& manifest, const std::string& path) {
+    if (!animation_active_ || playing_ || selected_ >= project.characters.size()) return;
+    auto& frames = project.characters[selected_].animations[motion_].frames;
+    if (frame_ >= frames.size()) return;
+    try {
+        const auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, path)));
+        auto& frame = frames[frame_];
+        frame.sprite = path;
+        frame.source = {0, 0, 0, 0};
+        frame.origin_x = texture->w / 2;
+        frame.origin_y = texture->h;
+        diagnostic_.clear();
+    } catch (const std::exception& failure) {
+        diagnostic_ = failure.what();
+    }
 }
 
 void CharacterEditor::event(const SDL_Event& event) {
@@ -134,15 +177,20 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
     sprites_.begin_frame();
     const bool was_focused = preview_focused_;
     preview_focused_ = false;
+    animation_active_ = false;
+    selected_ = project.characters.empty() ? 0 : std::min(selected_, project.characters.size() - 1);
     if (ImGui::BeginTabBar("Character tools")) {
         if (ImGui::BeginTabItem("Characters")) {
             draw_character(project);
             ImGui::EndTabItem();
         }
-        if (!project.characters.empty() && ImGui::BeginTabItem("Animation & Boxes")) {
+        if (!project.characters.empty() && ImGui::BeginTabItem("Animation",
+                nullptr, open_animation_ ? ImGuiTabItemFlags_SetSelected : 0)) {
+            animation_active_ = true;
             draw_animation(project.characters[selected_], manifest, ticks);
             ImGui::EndTabItem();
         }
+        open_animation_ = false;
         if (!project.characters.empty() && ImGui::BeginTabItem("Movement Preview")) {
             draw_movement(project, manifest, ticks);
             ImGui::EndTabItem();
@@ -159,12 +207,16 @@ void CharacterEditor::draw(Project& project, const std::filesystem::path& manife
             combat_.scripts(project.characters[selected_]);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Stages")) {
+        if (ImGui::BeginTabItem("Stages", nullptr, open_stages_ ? ImGuiTabItemFlags_SetSelected : 0)) {
             combat_.stages(project, manifest);
             ImGui::EndTabItem();
         }
-        if (!project.characters.empty() && ImGui::BeginTabItem("Local Match")) {
-            preview_focused_ = combat_.playtest(project, manifest, ticks, window_focused_, input_, rules_);
+        open_stages_ = false;
+        if (!project.characters.empty() && ImGui::BeginTabItem("Local Match", nullptr,
+                play_requested_ ? ImGuiTabItemFlags_SetSelected : 0)) {
+            if (play_requested_) ImGui::SetWindowFocus();
+            preview_focused_ = combat_.playtest(project, manifest, ticks, window_focused_, input_, rules_, play_requested_);
+            play_requested_ = false;
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Controls")) {
@@ -218,6 +270,7 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
         ImGui::EndCombo();
     }
     auto& animation = character.animations[motion_];
+    if (!animation.frames.empty()) frame_ = std::min(frame_, animation.frames.size() - 1);
     if (ImGui::Button(playing_ ? "Pause animation" : "Play animation") && !animation.frames.empty()) {
         playing_ = !playing_;
         play_tick_ = frame_start(animation, frame_);
@@ -268,12 +321,12 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
         animation.frames.insert(animation.frames.begin() + frame_, std::move(copy));
     }
     ImGui::SameLine();
-    if (ImGui::Button("Move earlier") && frame_ > 0) {
+    if (ImGui::Button("Earlier") && frame_ > 0) {
         std::swap(animation.frames[frame_], animation.frames[frame_ - 1]);
         --frame_;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Move later") && frame_ + 1 < animation.frames.size()) {
+    if (ImGui::Button("Later") && frame_ + 1 < animation.frames.size()) {
         std::swap(animation.frames[frame_], animation.frames[frame_ + 1]);
         ++frame_;
     }
@@ -285,24 +338,40 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
         ImGui::EndDisabled();
         return;
     }
-    auto& frame = animation.frames[frame_];
-    ImGui::DragInt("Duration in ticks", &frame.ticks, 1, 1, 600, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    draw_frame_canvas(animation.frames[frame_], character.sprite_appearance, manifest);
+    draw_timeline(animation, manifest);
+}
+
+void CharacterEditor::inspector(Project& project, const std::filesystem::path& manifest) {
+    if (!animation_active_ || selected_ >= project.characters.size()) return;
+    auto& character = project.characters[selected_];
+    auto& frames = character.animations[motion_].frames;
+    if (frame_ < frames.size()) {
+        ImGui::SeparatorText("Animation frame");
+        draw_frame_properties(frames[frame_], character.sprite_appearance, manifest);
+    }
+}
+
+void CharacterEditor::draw_frame_properties(AnimationFrame& frame, SpriteAppearance& appearance,
+    const std::filesystem::path& manifest) {
+    ImGui::BeginDisabled(playing_);
+    ImGui::PushItemWidth(-104);
+    ImGui::DragInt("Frame ticks", &frame.ticks, 1, 1, 600, "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::InputText("Event marker", &frame.marker);
     ImGui::EndDisabled();
 
-    auto& appearance = character.sprite_appearance;
-    ImGui::SetNextItemWidth(125.0f);
+    ImGui::SetNextItemWidth(95.0f);
     ImGui::DragInt("Sprite scale", &appearance.scale_percent, 1.0f, SpriteAppearance::min_scale,
         SpriteAppearance::max_scale, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     for (const int percent : {12, 25, 50, 100}) {
-        ImGui::SameLine();
+        if (percent != 12) ImGui::SameLine();
         if (ImGui::SmallButton((std::to_string(percent) + "%").c_str())) {
             appearance.scale_percent = percent;
         }
     }
-    ImGui::Checkbox("Flip sprites horizontally by default", &appearance.flip_horizontal);
+    ImGui::Checkbox("Flip horizontally", &appearance.flip_horizontal);
     ImGui::SetItemTooltip("Use this when the source art faces left. Fighters still turn to face their opponent.");
-    draw_frame_canvas(frame, appearance, manifest);
 
     ImGui::BeginDisabled(playing_);
     if (ImGui::CollapsingHeader("Sprite", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -388,9 +457,36 @@ void CharacterEditor::draw_animation(Character& character, const std::filesystem
             }
         }
     }
+    ImGui::PopItemWidth();
     ImGui::EndDisabled();
     if (!diagnostic_.empty()) {
         ImGui::TextWrapped("%s", diagnostic_.c_str());
+    }
+}
+
+void CharacterEditor::draw_timeline(const Animation& animation, const std::filesystem::path& manifest) {
+    ImGui::SeparatorText("Timeline");
+    const auto selected = frame_timeline(animation, frame_, playing_, [&](const AnimationFrame& frame, ImVec2 center) {
+        if (frame.sprite.empty()) return;
+        try {
+            auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame.sprite)));
+            const auto region = sprite_region(frame, *texture);
+            const float scale = 36.0f / std::max(region.w, region.h);
+            const ImVec2 half{region.w * scale / 2, region.h * scale / 2};
+            ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(texture)),
+                {center.x - half.x, center.y - half.y}, {center.x + half.x, center.y + half.y},
+                {region.x / texture->w, region.y / texture->h},
+                {(region.x + region.w) / texture->w, (region.y + region.h) / texture->h});
+        } catch (const std::exception&) {
+            ImGui::GetWindowDrawList()->AddText({center.x - 4, center.y - 6},
+                ImGui::GetColorU32(ImGuiCol_TextDisabled), "!");
+        }
+    });
+    if (selected) {
+        frame_ = *selected;
+        box_ = 0;
+        playing_ = false;
+        box_start_.reset();
     }
 }
 
@@ -403,7 +499,24 @@ void CharacterEditor::draw_frame_canvas(AnimationFrame& frame, const SpriteAppea
     if (ImGui::Combo("Brush", &category, box_names.data(), box_names.size())) {
         draw_kind_ = static_cast<BoxKind>(category);
     }
-    ImGui::SliderFloat("Zoom", &zoom_, 0.25f, 4.0f, "%.2fx");
+    const float viewport_height = std::clamp(ImGui::GetContentRegionAvail().y - 180.0f, 148.0f, 480.0f);
+    ImGui::SetNextItemWidth(125);
+    ImGui::SliderFloat("Zoom", &zoom_, 0.05f, 4.0f, "%.2fx");
+    ImGui::SameLine();
+    if (ImGui::Button("Fit")) {
+        zoom_ = 1.0f;
+        if (!frame.sprite.empty()) {
+            try {
+                const auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame.sprite)));
+                const auto region = sprite_region(frame, *texture);
+                const float art_scale = appearance.scale_percent / 100.0f;
+                zoom_ = std::clamp(std::min(ImGui::GetContentRegionAvail().x / (region.w * art_scale * 1.2f),
+                    viewport_height * 0.74f / (region.h * art_scale)), 0.05f, 4.0f);
+            } catch (const std::exception& failure) {
+                diagnostic_ = failure.what();
+            }
+        }
+    }
     for (std::size_t i = 0; i < box_names.size(); ++i) {
         if (i != 0) {
             ImGui::SameLine();
@@ -413,7 +526,16 @@ void CharacterEditor::draw_frame_canvas(AnimationFrame& frame, const SpriteAppea
 
     std::string error;
     {
-        const Canvas canvas(220, zoom_);
+        const Canvas canvas(viewport_height, zoom_);
+        for (float y = canvas.min.y; y < canvas.max.y; y += 16) {
+            for (float x = canvas.min.x; x < canvas.max.x; x += 16) {
+                if ((static_cast<int>((y - canvas.min.y) / 16) + static_cast<int>((x - canvas.min.x) / 16)) % 2 == 0) {
+                    canvas.draw->AddRectFilled({x, y}, {x + 16, y + 16}, IM_COL32(29, 31, 37, 255));
+                }
+            }
+        }
+        canvas.draw->AddLine({canvas.min.x, canvas.origin.y}, {canvas.max.x, canvas.origin.y}, IM_COL32(86, 91, 104, 255));
+        canvas.draw->AddLine({canvas.origin.x, canvas.min.y}, {canvas.origin.x, canvas.max.y}, IM_COL32(86, 91, 104, 255));
         if (!frame.sprite.empty()) {
             try {
                 auto* texture = sprites_.load(path_to_utf8(sprite_path(manifest, frame.sprite)));

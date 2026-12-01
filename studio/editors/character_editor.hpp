@@ -15,10 +15,20 @@ public:
     void reset();
     void event(const SDL_Event& event);
     void draw(Project& project, const std::filesystem::path& manifest, unsigned ticks);
+    void inspector(Project& project, const std::filesystem::path& manifest);
+    void refresh();
+    void select(std::size_t character);
+    void select_stage(std::size_t stage);
+    void play();
+    std::size_t selected() const { return selected_; }
+    bool editing_frame() const { return animation_active_; }
+    void use_sprite(Project& project, const std::filesystem::path& manifest, const std::string& path);
 
 private:
     void draw_character(Project& project);
     void draw_animation(Character& character, const std::filesystem::path& manifest, unsigned ticks);
+    void draw_frame_properties(AnimationFrame& frame, SpriteAppearance& appearance, const std::filesystem::path& manifest);
+    void draw_timeline(const Animation& animation, const std::filesystem::path& manifest);
     void draw_frame_canvas(AnimationFrame& frame, const SpriteAppearance& appearance,
         const std::filesystem::path& manifest);
     void draw_movement(const Project& project, const std::filesystem::path& manifest, unsigned ticks);
@@ -35,6 +45,7 @@ private:
     std::uint64_t play_tick_ = 0;
     float zoom_ = 1.0f;
     bool playing_ = false, drawing_ = false, show_boxes_ = true;
+    bool animation_active_ = false, open_animation_ = false, open_stages_ = false, play_requested_ = false;
     bool preview_focused_ = false, match_paused_ = false, window_focused_ = true;
     std::array<bool, 4> visible_boxes_{true, true, true, true};
     BoxKind draw_kind_ = BoxKind::Hurt;

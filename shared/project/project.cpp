@@ -212,10 +212,9 @@ Project load_project(const fs::path& manifest) {
     return decode(read_document(manifest));
 }
 
-void save_project(const fs::path& manifest, const Project& project) {
-    validate_path(manifest);
+namespace {
+Json update_project(Json document, const Project& project) {
     validate(project);
-    auto document = read_document(manifest);
     const auto existing = decode(document);
     if (existing.id != project.id) {
         throw std::runtime_error("The project on disk has a different ID.");
@@ -284,6 +283,71 @@ void save_project(const fs::path& manifest, const Project& project) {
     document["characterDefinitions"] = write_characters(project.characters, previous);
     document["stageDefinitions"] = write_stages(project.stages, document.value("stageDefinitions", Json::array()));
     decode(document);
-    write_document(manifest, document, true);
+    return document;
+}
+
+fs::path recovery_path(const fs::path& manifest) {
+    auto recovery = manifest;
+    recovery += ".autosave";
+    reject_link(recovery);
+    return recovery;
+}
+
+std::string fingerprint(const Json& document) {
+    std::uint64_t hash = 14695981039346656037ull;
+    for (unsigned char byte : document.dump()) {
+        hash = (hash ^ byte) * 1099511628211ull;
+    }
+    return std::to_string(hash);
+}
+
+Json read_recovery(const fs::path& path, const std::string& id) {
+    auto record = read_document(path);
+    if (record.at("recoveryVersion") != 1 || record.at("id") != id ||
+        !record.at("base").is_string() || decode(record.at("draft")).id != id) {
+        throw std::runtime_error("The recovery file does not belong to this project.");
+    }
+    return record;
+}
+}
+
+void save_project(const fs::path& manifest, const Project& project) {
+    validate_path(manifest);
+    write_document(manifest, update_project(read_document(manifest), project), true);
+}
+
+void save_recovery(const fs::path& manifest, const Project& saved, const Project& draft) {
+    const auto original = read_document(manifest);
+    if (decode(original) != saved) {
+        throw std::runtime_error("The project on disk changed. Recovery could not be updated.");
+    }
+    const auto path = recovery_path(manifest);
+    if (fs::exists(path)) {
+        read_recovery(path, saved.id);
+    }
+    const Json record{{"recoveryVersion", 1}, {"id", saved.id}, {"base", fingerprint(original)},
+        {"draft", update_project(original, draft)}};
+    write_document(path, record, true);
+}
+
+std::optional<Project> load_recovery(const fs::path& manifest) {
+    const auto path = recovery_path(manifest);
+    if (!fs::exists(path)) {
+        return std::nullopt;
+    }
+    const auto original = read_document(manifest);
+    const auto record = read_recovery(path, decode(original).id);
+    if (record.at("base") != fingerprint(original)) {
+        return std::nullopt;
+    }
+    return decode(record.at("draft"));
+}
+
+void clear_recovery(const fs::path& manifest) {
+    const auto path = recovery_path(manifest);
+    if (fs::exists(path)) {
+        read_recovery(path, decode(read_document(manifest)).id);
+        fs::remove(path);
+    }
 }
 }

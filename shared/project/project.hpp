@@ -2,6 +2,7 @@
 #include "simulation/character.hpp"
 #include "simulation/stage.hpp"
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace firstframe {
@@ -24,4 +25,7 @@ Project create_project(const std::filesystem::path& manifest, const std::string&
 void create_project(const std::filesystem::path& manifest, const Project& project);
 Project load_project(const std::filesystem::path& manifest);
 void save_project(const std::filesystem::path& manifest, const Project& project);
+void save_recovery(const std::filesystem::path& manifest, const Project& saved, const Project& draft);
+std::optional<Project> load_recovery(const std::filesystem::path& manifest);
+void clear_recovery(const std::filesystem::path& manifest);
 }

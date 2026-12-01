@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.009
+
+- Refresh Studio with docked authoring panels, a searchable PNG list, project navigation, and quick Play.
+- Place frame thumbnails and timings beneath the sprite viewport and move editable frame properties into the Inspector.
+- Add project-wide undo and redo, timed recovery copies, and recovery on project open.
+
 ## 0.0.008
 
 - Add optional Lua 5.4 gameplay scripting and the versioned FirstFrame API.
